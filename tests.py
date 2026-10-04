@@ -167,7 +167,6 @@ _MODE_DICT_ATTRS = (
     "model_overrides",
     "chat_history",
     "last_chat_activity",
-    "inline_seen",
     "inline_prompts",
 )
 _MODE_SET_ATTRS = (
@@ -6455,9 +6454,7 @@ class BotHandlerTest(BotTestCase):
         saved_bot_id = bot.bot_id
         self.addCleanup(setattr, bot, "bot_id", saved_bot_id)
         bot.bot_id = _BOT_SELF_ID
-        bot.inline_seen.clear()
         bot.inline_prompts.clear()
-        self.addCleanup(bot.inline_seen.clear)
         self.addCleanup(bot.inline_prompts.clear)
         self.saver = _FakeSaver()
         for attr, value in (("HISTORY_SAVER", self.saver),):
@@ -6532,26 +6529,19 @@ class BotHandlerTest(BotTestCase):
 
     def test_inline_message_answers_group(self):
         text = self._inline_text(sender_id=1)
-        self._run(self._inline_event(text, sender_id=1))
+        self._run(self._group_event(text, sender_id=1))
         self.assertEqual(len(self.stream_calls), 1)
         self.assertTrue(self._prompt().endswith("привет как дела"))
+
+    def test_inline_message_via_own_bot_is_left_for_chosen_result(self):
+        text = self._inline_text(sender_id=1)
+        self._run(self._inline_event(text, sender_id=1))
+        self.assertEqual(self.stream_calls, [])
 
     def test_inline_message_text_has_no_mark(self):
         text = self._inline_text(sender_id=1)
         self.assertNotIn("\u2063", text)
         self.assertEqual(text, "привет как дела")
-
-    def test_inline_message_still_answers_after_edit(self):
-        text = self._inline_text(sender_id=1)
-        event = self._inline_event(f"{text}, подробнее", sender_id=1, msg_id=1)
-        self._run(event)
-        self.assertEqual(len(self.stream_calls), 1)
-        self.assertTrue(self._prompt().endswith("привет как дела, подробнее"))
-
-    def test_inline_message_without_via_bot_falls_back_to_prompt(self):
-        text = self._inline_text(sender_id=1)
-        self._run(self._group_event(text, sender_id=1))
-        self.assertEqual(len(self.stream_calls), 1)
 
     def test_inline_message_without_via_bot_and_prompt_is_ignored(self):
         self._run(self._group_event("привет как дела", sender_id=1))
@@ -6560,7 +6550,7 @@ class BotHandlerTest(BotTestCase):
     def test_inline_prompt_is_single_use(self):
         text = self._inline_text(sender_id=1)
         self._run(self._group_event(text, sender_id=1))
-        self._run(self._group_event(text, sender_id=1))
+        self._run(self._group_event(text, sender_id=1, msg_id=2))
         self.assertEqual(len(self.stream_calls), 1)
 
     def test_inline_prompt_belongs_to_sender(self):
@@ -6581,21 +6571,16 @@ class BotHandlerTest(BotTestCase):
         )
         self.assertEqual(self.stream_calls, [])
 
-    def test_inline_message_is_answered_once(self):
-        text = self._inline_text(sender_id=1)
-        event = self._inline_event(text, sender_id=1)
-        self._run(event)
-        self._run(event)
-        self.assertEqual(len(self.stream_calls), 1)
-
     def test_inline_command_runs_prompt_reply(self):
         text = self._inline_text(query="/help", sender_id=self.OWNER)
-        event = self._run(self._inline_event(text, sender_id=self.OWNER))
+        event = self._run(self._group_event(text, sender_id=self.OWNER))
         self.assertEqual(self.stream_calls, [])
         self.assertIn("DanyBOT - команды", event.sent[0])
 
-    def test_inline_message_via_bot_wrapper_is_detected(self):
-        inner = _aiogram_message(text="привет как дела", chat_id=self.GROUP)
+    def test_inline_message_via_bot_wrapper_is_skipped(self):
+        inner = _aiogram_message(
+            text="привет как дела", chat_id=self.GROUP, chat_type="group"
+        )
         inner = inner.model_copy(
             update={
                 "via_bot": User(
@@ -6608,17 +6593,9 @@ class BotHandlerTest(BotTestCase):
         )
         event = bot.BotEvent(inner)
         event.sender_id = self.OWNER
+        bot.inline_prompts.clear()
         self._run(event)
-        self.assertEqual(len(self.stream_calls), 1)
-        self.assertNotIn("\u2063", self._prompt())
-
-    def test_inline_message_without_via_bot_falls_back_to_via_bot_before_bot_id(self):
-        saved_bot_id = bot.bot_id
-        self.addCleanup(setattr, bot, "bot_id", saved_bot_id)
-        bot.bot_id = 0
-        text = self._inline_text(sender_id=1)
-        self._run(self._inline_event(text, sender_id=1))
-        self.assertEqual(len(self.stream_calls), 1)
+        self.assertEqual(self.stream_calls, [])
 
     def test_private_message_from_bot_is_ignored(self):
         event = self._group_event(
@@ -8150,36 +8127,156 @@ class InlineResultsTest(BotTestCase):
             asyncio.run(client.answer_inline("iq", []))
 
 
+class ChosenInlineTest(BotTestCase):
+    OWNER = 5
+    STRANGER = 6
+
+    def setUp(self):
+        super().setUp()
+        bot.inline_prompts.clear()
+        self.addCleanup(bot.inline_prompts.clear)
+        for mod, attr, value in (
+            (bot, "recent_reply_ids", set()),
+            (bot, "chat_history", {}),
+            (bot, "model_overrides", {}),
+        ):
+            saved = getattr(mod, attr)
+            self.addCleanup(setattr, mod, attr, saved)
+            setattr(mod, attr, value)
+        saved_owner_ids = userbot.OWNER_IDS
+        self.addCleanup(setattr, userbot, "OWNER_IDS", saved_owner_ids)
+        userbot.OWNER_IDS = {self.OWNER}
+        saved_stream = userbot.stream_with_tools
+        self.addCleanup(setattr, userbot, "stream_with_tools", saved_stream)
+        self.stream_calls = []
+        self.edits = []
+
+        async def fake_stream(messages, model, chat_id, on_delta, on_reasoning, **kw):
+            self.stream_calls.append((messages, model, chat_id, kw))
+            return "ответ бота"
+
+        userbot.stream_with_tools = fake_stream
+        edits = self.edits
+
+        class _Client:
+            async def edit_inline_message(self, inline_message_id, text):
+                edits.append((inline_message_id, text))
+                return True
+
+        saved_client = bot.bot_client
+        self.addCleanup(setattr, bot, "bot_client", saved_client)
+        self.client = _Client()
+        bot.bot_client = self.client
+
+    def _event(
+        self, query="привет", sender_id=None, result_id="ask", msg_id: str = "im1"
+    ):
+        return SimpleNamespace(
+            result_id=result_id,
+            query=query,
+            sender_id=sender_id if sender_id is not None else self.STRANGER,
+            inline_message_id=msg_id,
+        )
+
+    def test_owner_gets_answer_as_edit(self):
+        bot.inline_prompts.clear()
+        asyncio.run(bot.chosen_inline_handler(self._event(sender_id=self.OWNER)))
+        self.assertEqual(len(self.stream_calls), 1)
+        messages, _model, chat_id, kwargs = self.stream_calls[0]
+        self.assertEqual(chat_id, self.OWNER)
+        self.assertEqual(messages[-1]["content"], "привет")
+        self.assertEqual(kwargs.get("tools"), tools_module.BOT_TOOLS)
+        self.assertEqual(self.edits[0], ("im1", "…"))
+        self.assertEqual(self.edits[-1], ("im1", "ответ бота"))
+
+    def test_stranger_with_registered_prompt_gets_answer(self):
+        bot.build_inline_results("привет", self.STRANGER)
+        asyncio.run(bot.chosen_inline_handler(self._event(sender_id=self.STRANGER)))
+        self.assertEqual(len(self.stream_calls), 1)
+        _messages, _model, _chat_id, kwargs = self.stream_calls[0]
+        self.assertEqual(kwargs.get("tools"), tools_module.PUBLIC_TOOLS)
+
+    def test_stranger_without_prompt_is_ignored(self):
+        asyncio.run(bot.chosen_inline_handler(self._event(sender_id=self.STRANGER)))
+        self.assertEqual(self.stream_calls, [])
+        self.assertEqual(self.edits, [])
+
+    def test_command_result_is_ignored(self):
+        asyncio.run(
+            bot.chosen_inline_handler(
+                self._event(query="/help", sender_id=self.OWNER, result_id="cmd:help")
+            )
+        )
+        self.assertEqual(self.stream_calls, [])
+        self.assertEqual(self.edits, [])
+
+    def test_empty_query_is_ignored(self):
+        asyncio.run(
+            bot.chosen_inline_handler(self._event(query="  ", sender_id=self.OWNER))
+        )
+        self.assertEqual(self.stream_calls, [])
+
+    def test_missing_inline_message_id_is_ignored(self):
+        event = SimpleNamespace(
+            result_id="ask",
+            query="привет",
+            sender_id=self.OWNER,
+            inline_message_id=None,
+        )
+        asyncio.run(bot.chosen_inline_handler(event))
+        self.assertEqual(self.stream_calls, [])
+
+    def test_disabled_inline_mode_is_ignored(self):
+        saved_mode = bot.inline_mode
+        self.addCleanup(setattr, bot, "inline_mode", saved_mode)
+        bot.inline_mode = False
+        asyncio.run(bot.chosen_inline_handler(self._event(sender_id=self.OWNER)))
+        self.assertEqual(self.stream_calls, [])
+
+    def test_generation_error_edits_error_notice(self):
+        async def failing(*_args, **_kwargs):
+            raise userbot.OpenAIError("boom")
+
+        userbot.stream_with_tools = failing
+        asyncio.run(bot.chosen_inline_handler(self._event(sender_id=self.OWNER)))
+        self.assertEqual(self.edits[-1], ("im1", core.ERROR_NOTICE))
+
+    def test_task_journal_records_run(self):
+        asyncio.run(bot.chosen_inline_handler(self._event(sender_id=self.OWNER)))
+        record = bot.TASKS.get(self.OWNER) or {}
+        self.assertEqual(record.get("status"), core.TASK_DONE)
+        self.assertIn("привет", record.get("prompt", ""))
+
+    def test_prompt_is_clipped_to_limit(self):
+        saved_limit = userbot.MAX_REQUEST_LEN
+        self.addCleanup(setattr, userbot, "MAX_REQUEST_LEN", saved_limit)
+        userbot.MAX_REQUEST_LEN = 40
+        asyncio.run(
+            bot.chosen_inline_handler(
+                self._event(query="я" * 100, sender_id=self.OWNER)
+            )
+        )
+        messages = self.stream_calls[0][0]
+        self.assertLessEqual(len(messages[-1]["content"]), 40)
+
+    def test_long_answer_is_clipped(self):
+        async def long_stream(*_args, **_kwargs):
+            return "д" * 9000
+
+        userbot.stream_with_tools = long_stream
+        asyncio.run(bot.chosen_inline_handler(self._event(sender_id=self.OWNER)))
+        _msg_id, text = self.edits[-1]
+        self.assertLessEqual(len(text), bot.INLINE_TEXT_LIMIT)
+
+
 class InlineClaimTest(BotTestCase):
     def setUp(self):
         super().setUp()
-        bot.inline_seen.clear()
         bot.inline_prompts.clear()
-        self.addCleanup(bot.inline_seen.clear)
         self.addCleanup(bot.inline_prompts.clear)
         saved_bot_id = bot.bot_id
         self.addCleanup(setattr, bot, "bot_id", saved_bot_id)
         bot.bot_id = _BOT_SELF_ID
-
-    def test_message_claim_is_single_use(self):
-        self.assertTrue(bot._claim_inline(6, 10))
-        self.assertFalse(bot._claim_inline(6, 10))
-
-    def test_message_claim_is_per_chat(self):
-        self.assertTrue(bot._claim_inline(6, 10))
-        self.assertTrue(bot._claim_inline(7, 10))
-
-    def test_message_claim_is_per_message(self):
-        self.assertTrue(bot._claim_inline(6, 10))
-        self.assertTrue(bot._claim_inline(6, 11))
-
-    def test_expired_entries_are_dropped(self):
-        self.assertTrue(bot._claim_inline(6, 10))
-        past = time.monotonic() - 1
-        for key in list(bot.inline_seen):
-            bot.inline_seen[key] = past
-        self.assertTrue(bot._claim_inline(6, 10))
-        self.assertEqual(list(bot.inline_seen), [(6, 10)])
 
     def test_via_bot_detection_matches_own_bot(self):
         self.assertTrue(bot._is_via_own_bot(_FakeMessage("x", via_bot=_VIA_BOT)))
@@ -8233,13 +8330,13 @@ class InlineClaimTest(BotTestCase):
         bot._register_prompt(6, "привет")
         self.assertFalse(bot._claim_prompt(6, "привет, подробнее"))
 
-    def test_seen_stores_stay_bounded(self):
+    def test_prompt_stores_stay_bounded(self):
         saved_max = bot.INLINE_SEEN_MAX
         self.addCleanup(setattr, bot, "INLINE_SEEN_MAX", saved_max)
         bot.INLINE_SEEN_MAX = 4
         for index in range(20):
-            bot._claim_inline(6, index)
-        self.assertLessEqual(len(bot.inline_seen), 5)
+            bot._register_prompt(6, f"запрос {index}")
+        self.assertLessEqual(len(bot.inline_prompts), 5)
 
     def test_evict_oldest_handles_dicts_and_sets(self):
         mapping = {index: index for index in range(10)}
@@ -8250,15 +8347,13 @@ class InlineClaimTest(BotTestCase):
         self.assertEqual(len(bucket), 6)
         self.assertEqual(sorted(mapping), list(range(4, 10)))
 
-    def test_disconnect_drops_seen_inline(self):
-        bot._claim_inline(6, 10)
+    def test_disconnect_drops_pending_prompts(self):
         bot._register_prompt(6, "привет")
         client = _FakeAiogramBot()
         saved_client = bot.bot_client
         self.addCleanup(setattr, bot, "bot_client", saved_client)
         bot.bot_client = bot.BotClient(client)
         asyncio.run(bot.disconnect_quietly())
-        self.assertEqual(bot.inline_seen, {})
         self.assertEqual(bot.inline_prompts, {})
 
 

@@ -22,6 +22,7 @@ from aiogram.exceptions import (
 from aiogram.types import (
     BotCommand,
     CallbackQuery,
+    ChosenInlineResult,
     InlineKeyboardButton,
     InlineKeyboardMarkup,
     InlineQuery,
@@ -72,7 +73,6 @@ ctx_lock = asyncio.Lock()
 recent_reply_ids: set[tuple[int, int]] = set()
 seen_msg_keys: set[tuple[int, int]] = set()
 last_chat_activity: dict[int, float] = {}
-inline_seen: dict[tuple[int, int], float] = {}
 inline_prompts: dict[tuple[int, str], float] = {}
 
 STORE: core.ModeStore = core.ModeStore(globals())
@@ -268,6 +268,14 @@ class BotInlineEvent:
         self.sender_id = _sender_id(query)
 
 
+class BotChosenInlineEvent:
+    def __init__(self, result: ChosenInlineResult):
+        self.result_id = result.result_id
+        self.query = (result.query or "").strip()
+        self.sender_id = _sender_id(result)
+        self.inline_message_id = result.inline_message_id
+
+
 class BotClient:
     def __init__(self, bot):
         self.bot = bot
@@ -302,6 +310,11 @@ class BotClient:
     async def edit_message(self, chat_id, msg_id, text):
         return await _tg_call(
             self.bot.edit_message_text(text=text, chat_id=chat_id, message_id=msg_id)
+        )
+
+    async def edit_inline_message(self, inline_message_id, text):
+        return await _tg_call(
+            self.bot.edit_message_text(text=text, inline_message_id=inline_message_id)
         )
 
     def action(self, chat_id, action_name="typing") -> TypingAction:
@@ -357,9 +370,13 @@ def build_dispatcher() -> Dispatcher:
     async def on_inline(query: InlineQuery) -> None:
         await inline_handler(BotInlineEvent(query))
 
+    async def on_chosen_inline(result: ChosenInlineResult) -> None:
+        await chosen_inline_handler(BotChosenInlineEvent(result))
+
     dispatcher.message.register(on_message)
     dispatcher.callback_query.register(on_callback)
     dispatcher.inline_query.register(on_inline)
+    dispatcher.chosen_inline_result.register(on_chosen_inline)
     return dispatcher
 
 
@@ -467,13 +484,6 @@ def _clip(text, limit):
     return body[: max(1, limit - 1)].rstrip() + "…"
 
 
-def _prune_inline(now):
-    for key, deadline in list(inline_seen.items()):
-        if deadline <= now:
-            del inline_seen[key]
-    core._evict_oldest(inline_seen, INLINE_SEEN_MAX)
-
-
 def _is_via_own_bot(message) -> bool:
     via = getattr(message, "via_bot", None)
     if via is None:
@@ -512,16 +522,6 @@ def _claim_prompt(sender_id, text) -> bool:
     now = time.monotonic()
     _prune_prompts(now)
     return inline_prompts.pop((int(sender_id), plain.lower()), None) is not None
-
-
-def _claim_inline(chat_id, msg_id) -> bool:
-    key = (int(chat_id), int(msg_id))
-    now = time.monotonic()
-    _prune_inline(now)
-    if key in inline_seen:
-        return False
-    inline_seen[key] = now + INLINE_SEEN_TTL
-    return True
 
 
 BOT_HELP_TEXT = (
@@ -612,10 +612,10 @@ async def handler(event: Any):
     via_msg = getattr(message, "via_bot", None)
     via_inline = _is_via_own_bot(message)
     if via_inline:
-        if _claim_inline(chat_id, msg_id):
-            triggered = True
-            _claim_prompt(sender_id, text)
-            logger.info("Бот: инлайн-запрос из чата %s от %s", chat_id, sender_id)
+        logger.debug(
+            "Бот: инлайн-сообщение %s обрабатывается правкой, пропускаю", msg_id
+        )
+        _claim_prompt(sender_id, text)
     elif via_msg is not None:
         logger.debug("Бот: инлайн через чужой бот %r, игнорирую", via_msg)
     elif _claim_prompt(sender_id, text):
@@ -1214,6 +1214,101 @@ async def inline_handler(event: Any):
     logger.warning("Инлайн-запрос не обработан после повторов: %r", last)
 
 
+async def chosen_inline_handler(event: Any):
+    if not inline_mode:
+        return
+    inline_message_id = event.inline_message_id
+    if not inline_message_id:
+        return
+    prompt = (event.query or "").strip()
+    if not prompt:
+        return
+    sender_id = event.sender_id
+    article_id = event.result_id
+    if article_id.startswith("cmd:"):
+        return
+    is_owner = sender_id in userbot.OWNER_IDS
+    if not is_owner and not _claim_prompt(sender_id, prompt):
+        logger.info(
+            "Бот: инлайн-результат %s вне чата от %s не подтверждён",
+            article_id,
+            sender_id,
+        )
+        return
+    _claim_prompt(sender_id, prompt)
+    logger.info("Бот: инлайн-результат %s от %s", article_id, sender_id)
+    client = bot_client or get_bot_client()
+    model = model_overrides.get(sender_id, userbot.DANYAPI_MODEL)
+    limit = userbot.MAX_REQUEST_LEN
+    if len(prompt) > limit:
+        prompt = prompt[:limit]
+
+    async def edit_inline(text):
+        try:
+            await client.edit_inline_message(inline_message_id, text)
+            return True
+        except (TelegramAPIError, RPCError, OSError, ValueError, TypeError) as exc:
+            logger.debug("Правка инлайн-сообщения не удалась: %r", exc)
+            return False
+
+    messages = [
+        {"role": "system", "content": userbot.system_for(sender_id, mode="bot")},
+        {"role": "user", "content": prompt},
+    ]
+
+    record = TASKS.begin(sender_id, prompt, model=model, owner=is_owner)
+
+    def on_progress(rounds, calls_made, reason=""):
+        TASKS.progress(
+            sender_id, rounds=rounds, tools=calls_made, token=record["token"]
+        )
+
+    async def run_stream():
+        return await userbot.stream_with_tools(
+            messages,
+            model,
+            sender_id,
+            lambda part: None,
+            lambda part: None,
+            client_override=client,
+            tools=tools_module.BOT_TOOLS if is_owner else tools_module.PUBLIC_TOOLS,
+            verify_tools=not is_owner,
+            sanitize_tools=userbot.SANITIZE_ENABLED,
+            stats=_bot_stats,
+            on_progress=on_progress,
+        )
+
+    async def render_and_edit(text):
+        final_text = userbot.render_response("", [], [], text, False, False).strip()
+        await edit_inline(final_text[:INLINE_TEXT_LIMIT] or core.EMPTY_ANSWER)
+
+    await edit_inline("…")
+    try:
+        answer = await asyncio.wait_for(run_stream(), userbot.REQUEST_TIMEOUT)
+    except userbot.HANDLER_ERRORS as exc:
+        logger.warning("Бот: инлайн-генерация упала: %r", exc)
+        TASKS.finish(
+            sender_id,
+            core.TASK_FAILED,
+            reason=type(exc).__name__,
+            token=record["token"],
+        )
+        await edit_inline(core.ERROR_NOTICE)
+        return
+    except asyncio.TimeoutError:
+        logger.warning("Бот: инлайн-генерация превысила таймаут")
+        TASKS.finish(
+            sender_id,
+            core.TASK_FAILED,
+            reason="TimeoutError",
+            token=record["token"],
+        )
+        await edit_inline(core.ERROR_NOTICE)
+        return
+    TASKS.finish(sender_id, core.TASK_DONE, token=record["token"])
+    await render_and_edit(answer)
+
+
 async def _proxy_candidates():
     try:
         return await proxies.get_proxy_candidates(limit=40)
@@ -1317,7 +1412,6 @@ async def start_bot():
 async def disconnect_quietly(timeout=10):
     SESSIONS.cancel_all(reason="остановка", logger=logger)
     await SESSIONS.drain(timeout)
-    inline_seen.clear()
     inline_prompts.clear()
     with contextlib.suppress(Exception):
         await HISTORY_SAVER.flush()
