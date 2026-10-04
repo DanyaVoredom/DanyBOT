@@ -439,8 +439,6 @@ def parse_state_data(data):
         "tools_hidden": _int_set(data.get("tools_hidden", [])),
         "tasks": data.get("tasks", {}),
     }
-    if isinstance(data.get("inline_mode"), bool):
-        state["inline_mode"] = data["inline_mode"]
     return state
 
 
@@ -535,8 +533,6 @@ def save_state_file(path, state):
         }
         if state.get("tasks"):
             data["tasks"] = state["tasks"]
-        if isinstance(state.get("inline_mode"), bool):
-            data["inline_mode"] = state["inline_mode"]
         return json.dumps(data, ensure_ascii=False, separators=(",", ":"))
 
     return _write_text_atomic(path, snapshot)
@@ -590,7 +586,6 @@ _MODE_KEYS = (
     "recent_reply_ids",
     "last_chat_activity",
     "seen_msg_keys",
-    "inline_mode",
 )
 
 SAVER_ERRORS: tuple[type[BaseException], ...] = (
@@ -714,8 +709,6 @@ def load_state_into(store, state_file, logger=None, journal=None):
     store.coder_chats = state["coder_chats"]
     store.reasoning_hidden = state["reasoning_hidden"]
     store.tools_hidden = state["tools_hidden"]
-    if "inline_mode" in state:
-        store.inline_mode = state["inline_mode"]
     if journal is not None:
         journal.restore(state.get("tasks"))
 
@@ -727,9 +720,6 @@ def save_state_from(store, state_file, logger, journal=None) -> bool:
         "reasoning_hidden": store.reasoning_hidden,
         "tools_hidden": store.tools_hidden,
     }
-    inline = getattr(store, "inline_mode", None)
-    if isinstance(inline, bool):
-        payload["inline_mode"] = inline
     if journal is not None:
         payload["tasks"] = journal.snapshot()
     if save_state_file(state_file, payload):

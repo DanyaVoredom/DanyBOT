@@ -7672,45 +7672,10 @@ class SettingsMenuTest(BotTestCase):
                 "settings:reasoning",
                 "settings:tools",
                 "settings:coder",
-                "settings:inline",
                 "settings:clear",
                 "settings:prompt",
             },
         )
-
-    def test_callback_toggles_inline_mode(self):
-        saved = bot.inline_mode
-        self.addCleanup(setattr, bot, "inline_mode", saved)
-        bot.inline_mode = True
-        event = _CallbackEvent("settings:inline", self.CHAT_ID, self.CHAT_ID)
-        asyncio.run(bot.callback_handler(event))
-        self.assertFalse(bot.inline_mode)
-        self.assertIn("Инлайн-режим / Inline: выкл", bot._settings_text(self.CHAT_ID))
-        asyncio.run(bot.callback_handler(event))
-        self.assertTrue(bot.inline_mode)
-
-    def test_inline_mode_survives_restart(self):
-        saved = bot.inline_mode
-        self.addCleanup(setattr, bot, "inline_mode", saved)
-        bot.inline_mode = False
-        bot.save_state()
-        bot.inline_mode = True
-        bot.load_state()
-        self.assertFalse(bot.inline_mode)
-
-    def test_settings_rows_report_inline_state(self):
-        saved = bot.inline_mode
-        self.addCleanup(setattr, bot, "inline_mode", saved)
-        bot.inline_mode = False
-        labels = [
-            btn.text for btn in rows_data_buttons(bot._settings_rows(self.CHAT_ID))
-        ]
-        self.assertIn("Инлайн-режим: выкл", labels)
-        bot.inline_mode = True
-        labels = [
-            btn.text for btn in rows_data_buttons(bot._settings_rows(self.CHAT_ID))
-        ]
-        self.assertIn("Инлайн-режим: вкл", labels)
 
     def test_settings_text_reports_state(self):
         text = bot._settings_text(self.CHAT_ID)
@@ -7938,42 +7903,6 @@ class InlineMarkTest(BotTestCase):
             [cmd for cmd, _ in core.inline_command_matches("/coder", True)], ["/coder"]
         )
 
-    def test_state_round_trip_keeps_inline_mode(self):
-        tmp = Path(tempfile.mkdtemp(prefix="danybot_inline_"))
-        self.addCleanup(shutil.rmtree, tmp, True)
-        target = tmp / "state.json"
-        base = {
-            "model_overrides": {},
-            "coder_chats": set(),
-            "reasoning_hidden": set(),
-            "tools_hidden": set(),
-        }
-        self.assertTrue(core.save_state_file(target, {**base, "inline_mode": False}))
-        loaded = core.load_state_file(target)
-        self.assertIsNotNone(loaded)
-        self.assertFalse(cast(Any, loaded)["inline_mode"])
-        self.assertTrue(core.save_state_file(target, {**base, "inline_mode": True}))
-        self.assertTrue(cast(Any, core.load_state_file(target))["inline_mode"])
-
-    def test_state_omits_missing_inline_mode(self):
-        parsed = core.parse_state_data(
-            {
-                "model_overrides": {},
-                "coder_chats": [],
-                "reasoning_hidden": [],
-                "tools_hidden": [],
-            }
-        )
-        self.assertNotIn("inline_mode", parsed)
-
-    def test_state_ignores_non_bool_inline_mode(self):
-        parsed = core.parse_state_data({"inline_mode": "yes"})
-        self.assertNotIn("inline_mode", parsed)
-
-    def test_mode_store_hides_absent_inline_mode(self):
-        store = core.ModeStore({"model_overrides": {}})
-        self.assertIsNone(getattr(store, "inline_mode", None))
-
 
 def inline_marked_text(results, index=0):
     content = cast(Any, results[index].input_message_content)
@@ -8039,26 +7968,6 @@ class InlineResultsTest(BotTestCase):
         self.assertEqual(first.id, second.id)
         self.assertEqual(inline_marked_text([first]), inline_marked_text([second]))
 
-    def test_disabled_mode_answers_with_nothing(self):
-        calls = []
-
-        class _Client:
-            async def answer_inline(self, query_id, results):
-                calls.append((query_id, results))
-
-        saved_client = bot.bot_client
-        saved_mode = bot.inline_mode
-        self.addCleanup(setattr, bot, "bot_client", saved_client)
-        self.addCleanup(setattr, bot, "inline_mode", saved_mode)
-        bot.bot_client = _Client()
-        bot.inline_mode = False
-        asyncio.run(
-            bot.inline_handler(
-                cast(Any, SimpleNamespace(inline_query_id="iq", query="x", sender_id=6))
-            )
-        )
-        self.assertEqual(calls, [("iq", [])])
-
     def test_handler_answers_with_results(self):
         calls = []
 
@@ -8067,11 +7976,8 @@ class InlineResultsTest(BotTestCase):
                 calls.append((query_id, list(results)))
 
         saved_client = bot.bot_client
-        saved_mode = bot.inline_mode
         self.addCleanup(setattr, bot, "bot_client", saved_client)
-        self.addCleanup(setattr, bot, "inline_mode", saved_mode)
         bot.bot_client = _Client()
-        bot.inline_mode = True
         asyncio.run(
             bot.inline_handler(
                 cast(
@@ -8090,11 +7996,8 @@ class InlineResultsTest(BotTestCase):
                 raise TelegramBadRequest(_NO_METHOD, "query is too old")
 
         saved_client = bot.bot_client
-        saved_mode = bot.inline_mode
         self.addCleanup(setattr, bot, "bot_client", saved_client)
-        self.addCleanup(setattr, bot, "inline_mode", saved_mode)
         bot.bot_client = _Client()
-        bot.inline_mode = True
         with self.assertLogs("danybot.bot", level="WARNING"):
             asyncio.run(
                 bot.inline_handler(
@@ -8263,13 +8166,6 @@ class ChosenInlineTest(BotTestCase):
             inline_message_id=None,
         )
         asyncio.run(bot.chosen_inline_handler(event))
-        self.assertEqual(self.stream_calls, [])
-
-    def test_disabled_inline_mode_is_ignored(self):
-        saved_mode = bot.inline_mode
-        self.addCleanup(setattr, bot, "inline_mode", saved_mode)
-        bot.inline_mode = False
-        asyncio.run(bot.chosen_inline_handler(self._event(sender_id=self.OWNER)))
         self.assertEqual(self.stream_calls, [])
 
     def test_generation_error_edits_error_notice(self):
@@ -11950,22 +11846,6 @@ class StartupTest(BotTestCase):
         self.assertEqual([c.polled for c in clients], [0, 0])
         self.assertEqual([c.closed for c in clients], [1, 1])
         self.assertIsNone(bot.bot_client)
-
-    def test_bot_logs_inline_disabled(self):
-        userbot.BOT_TOKEN = BOT_AUTH_VALUE
-        saved_mode = bot.inline_mode
-        self.addCleanup(setattr, bot, "inline_mode", saved_mode)
-        bot.inline_mode = False
-        self._install_proxies([None])
-        client = _FakeAiogramClient(username="danybot_bot", uid=77)
-        self._install_connect([client])
-        with self.assertLogs("danybot.bot", level="INFO") as logs:
-            asyncio.run(bot.start_bot())
-        self.assertTrue(
-            any("Инлайн-режим выключен" in line for line in logs.output),
-            logs.output,
-        )
-        self.assertEqual(client.polled, 1)
 
     def test_session_for_skips_resolver_when_unsupported(self):
         class _PlainSession:

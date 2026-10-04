@@ -66,7 +66,6 @@ model_overrides: dict[int, str] = {}
 coder_chats: set[int] = set()
 reasoning_hidden: set[int] = set()
 tools_hidden: set[int] = set()
-inline_mode: bool = userbot.INLINE_MODE
 
 chat_history: dict[int, deque] = {}
 ctx_lock = asyncio.Lock()
@@ -942,12 +941,6 @@ def _settings_rows(chat_id) -> InlineKeyboardMarkup:
             ],
             [
                 InlineKeyboardButton(
-                    text=f"Инлайн-режим: {_global_on_off_label(inline_mode)}",
-                    callback_data="settings:inline",
-                )
-            ],
-            [
-                InlineKeyboardButton(
                     text="Очистить контекст", callback_data="settings:clear"
                 )
             ],
@@ -1025,10 +1018,6 @@ def _on_off_label(chat_id, active) -> str:
     return "вкл" if chat_id in active else "выкл"
 
 
-def _global_on_off_label(active) -> str:
-    return "вкл" if active else "выкл"
-
-
 def _settings_text(chat_id, is_private=None):
     limit = core.history_limit(
         chat_id, is_private, userbot.DM_HISTORY_LIMIT, userbot.GROUP_HISTORY_LIMIT
@@ -1040,7 +1029,6 @@ def _settings_text(chat_id, is_private=None):
         f"Рассуждения / Reasoning: {_state_label(chat_id, reasoning_hidden)}\n"
         f"Инструменты / Tools: {_state_label(chat_id, tools_hidden)}\n"
         f"Кодер-режим / Coder: {_on_off_label(chat_id, coder_chats)}\n"
-        f"Инлайн-режим / Inline: {_global_on_off_label(inline_mode)}\n"
         f"Контекст / Context: {ctx_len}/{limit}\n"
         f"Задача / Task: {core.task_state_label(TASKS.get(chat_id))}"
     )
@@ -1088,10 +1076,6 @@ async def callback_handler(event: Any):
         save_state()
         if chat_id not in coder_chats:
             SESSIONS.cancel(chat_id, reason="кодер выключен", logger=logger)
-    elif action == "inline":
-        global inline_mode
-        inline_mode = not inline_mode
-        save_state()
     elif action == "clear":
         limit = core.history_limit(
             chat_id,
@@ -1193,7 +1177,7 @@ def build_inline_results(query, sender_id):
 
 
 async def inline_handler(event: Any):
-    results = build_inline_results(event.query, event.sender_id) if inline_mode else []
+    results = build_inline_results(event.query, event.sender_id)
     client = bot_client or get_bot_client()
     last = None
     for attempt in range(3):
@@ -1216,8 +1200,6 @@ async def inline_handler(event: Any):
 
 
 async def chosen_inline_handler(event: Any):
-    if not inline_mode:
-        return
     inline_message_id = event.inline_message_id
     if not inline_message_id:
         return
@@ -1403,14 +1385,11 @@ async def start_bot():
     bot_client = client
     await client.set_commands()
     logger.info("Бот запущен как @%s (id %s)", bot_username or "?", bot_id)
-    if inline_mode:
-        logger.info(
-            "Инлайн-режим включён: набери @%s в любом чате. "
-            "Если бота нет в списке, выполни /setinline у @BotFather",
-            bot_username or "bot",
-        )
-    else:
-        logger.info("Инлайн-режим выключен в настройках бота")
+    logger.info(
+        "Инлайн-режим включён: набери @%s в любом чате. "
+        "Если бота нет в списке, выполни /setinline у @BotFather",
+        bot_username or "bot",
+    )
     await client.poll()
 
 
