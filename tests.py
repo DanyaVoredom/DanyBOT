@@ -6510,9 +6510,22 @@ class BotHandlerTest(BotTestCase):
         self.assertEqual(self.stream_calls[0][1]["tools"], tools_module.PUBLIC_TOOLS)
 
     def test_coder_chat_gets_coder_tool_menu(self):
-        bot.coder_chats.add(self.GROUP)
-        self._run(self._group_event("@danybot привет", sender_id=self.OWNER))
+        self.addCleanup(bot.coder_chats.discard, 556)
+        bot.coder_chats.add(556)
+        self._run(
+            self._group_event(
+                "@danybot привет", chat_id=556, is_private=True, sender_id=self.OWNER
+            )
+        )
         self.assertEqual(self.stream_calls[0][1]["tools"], tools_module.CODER_TOOLS)
+
+    def test_coder_group_chat_gets_owner_tool_menu(self):
+        self.addCleanup(bot.coder_chats.discard, -557)
+        bot.coder_chats.add(-557)
+        self._run(
+            self._group_event("@danybot привет", chat_id=-557, sender_id=self.OWNER)
+        )
+        self.assertEqual(self.stream_calls[0][1]["tools"], tools_module.BOT_TOOLS)
 
     def test_empty_message_ignored(self):
         self._run(self._group_event(""))
@@ -6932,8 +6945,13 @@ class BotHandlerTest(BotTestCase):
         self.assertEqual(len(self.stream_calls), 1)
 
     def test_coder_mode_uses_coder_tools(self):
-        bot.coder_chats.add(self.GROUP)
-        self._run(self._group_event("@danybot привет", sender_id=self.OWNER))
+        self.addCleanup(bot.coder_chats.discard, 558)
+        bot.coder_chats.add(558)
+        self._run(
+            self._group_event(
+                "@danybot привет", chat_id=558, is_private=True, sender_id=self.OWNER
+            )
+        )
         self.assertTrue(self.stream_calls)
         bot.coder_chats.clear()
 
@@ -7202,13 +7220,18 @@ class BotHandlerTest(BotTestCase):
             task = asyncio.ensure_future(
                 bot.handler(
                     self._group_event(
-                        "@danybot долгий", chat_id=77, sender_id=self.OWNER
+                        "@danybot долгий",
+                        chat_id=77,
+                        is_private=True,
+                        sender_id=self.OWNER,
                     )
                 )
             )
             await started.wait()
             await bot.handler(
-                self._group_event("/coder off", chat_id=77, sender_id=self.OWNER)
+                self._group_event(
+                    "/coder off", chat_id=77, is_private=True, sender_id=self.OWNER
+                )
             )
             await _wait_done(task)
             self.assertEqual(_task_outcome(task), "None")
@@ -7281,22 +7304,38 @@ class BotHandlerTest(BotTestCase):
         self.assertEqual(self.stream_calls, [])
 
     def test_coder_command_requires_owner(self):
-        event = self._group_event("/coder on", sender_id=99)
+        self.addCleanup(bot.coder_chats.discard, 559)
+        event = self._group_event(
+            "/coder on", chat_id=559, is_private=True, sender_id=99
+        )
         self._run(event)
         self.assertIn("владельцу", event.sent[0])
+        self.assertNotIn(559, bot.coder_chats)
+
+    def test_coder_command_rejected_in_group(self):
+        event = self._group_event("/coder on", sender_id=self.OWNER)
+        self._run(event)
+        self.assertIn("ЛС", event.sent[0])
         self.assertNotIn(self.GROUP, bot.coder_chats)
 
     def test_coder_command_toggles(self):
-        event = self._group_event("/coder on", sender_id=self.OWNER)
+        self.addCleanup(bot.coder_chats.discard, 560)
+        event = self._group_event(
+            "/coder on", chat_id=560, is_private=True, sender_id=self.OWNER
+        )
         self._run(event)
-        self.assertIn(self.GROUP, bot.coder_chats)
+        self.assertIn(560, bot.coder_chats)
         self.assertIn("ВКЛ", event.sent[0])
-        event = self._group_event("/coder status", sender_id=self.OWNER)
+        event = self._group_event(
+            "/coder status", chat_id=560, is_private=True, sender_id=self.OWNER
+        )
         self._run(event)
         self.assertIn("ON", event.sent[0])
-        event = self._group_event("/coder off", sender_id=self.OWNER)
+        event = self._group_event(
+            "/coder off", chat_id=560, is_private=True, sender_id=self.OWNER
+        )
         self._run(event)
-        self.assertNotIn(self.GROUP, bot.coder_chats)
+        self.assertNotIn(560, bot.coder_chats)
         self.assertIn("ВЫКЛ", event.sent[0])
 
     def test_settings_command_ignored_without_owner(self):
@@ -10958,8 +10997,9 @@ class HardeningTest(BotTestCase):
         public = tools_module.tool_names_of(tools_module.PUBLIC_TOOLS)
         self.assertTrue(public)
         self.assertEqual(public & tools_module.OWNER_ONLY_TOOLS, set())
-        for name in ("evaluate", "web_search", "fetch_url", "memory_recall"):
+        for name in ("evaluate", "web_search", "fetch_url"):
             self.assertIn(name, public)
+        self.assertNotIn("memory_recall", public)
         owner_menus = tools_module.tool_names_of(
             [*tools_module.CODER_TOOLS, *tools_module.BOT_TOOLS]
         )
@@ -12363,8 +12403,12 @@ class RegressionFixesTest(BotTestCase):
         self.assertTrue(res["ok"])
         self.assertIsNone(seen_calls[0].get("tools"))
 
-    def test_subagent_has_memory_tools_by_default(self):
+    def test_subagent_has_no_memory_tools_by_default(self):
         names = {t["function"]["name"] for t in subagents._select_tools(None)}
+        self.assertFalse(names & set(tools_module.MEMORY_TOOL_NAMES))
+
+    def test_subagent_unrestricted_has_memory_tools(self):
+        names = {t["function"]["name"] for t in subagents._select_tools(None, True)}
         self.assertIn("memory_recall", names)
         self.assertIn("memory_list", names)
         self.assertIn("save_skill", names)

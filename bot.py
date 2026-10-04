@@ -564,7 +564,7 @@ def is_coder(chat_id):
 
 
 def coder_active_for(sender_id, chat_id):
-    return chat_id in coder_chats and sender_id in userbot.OWNER_IDS
+    return chat_id > 0 and chat_id in coder_chats and sender_id in userbot.OWNER_IDS
 
 
 async def _toggle(chat_id, target) -> None:
@@ -637,6 +637,9 @@ async def handler(event: Any):
         command = None
 
     if command and command[0] in ("coder", "coder_status"):
+        if not is_private:
+            await safe_reply(event, "Кодер-режим доступен только в ЛС.")
+            return
         if sender_id not in userbot.OWNER_IDS:
             await safe_reply(event, "Кодер-режим доступен только владельцу.")
             return
@@ -1078,6 +1081,9 @@ async def callback_handler(event: Any):
         await _toggle(chat_id, tools_hidden)
         save_state()
     elif action == "coder":
+        if not event.is_private:
+            await _answer(event, "Кодер-режим доступен только в ЛС.", alert=True)
+            return
         await _toggle(chat_id, coder_chats)
         save_state()
         if chat_id not in coder_chats:

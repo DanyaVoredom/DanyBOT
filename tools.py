@@ -634,6 +634,23 @@ TOOLS: list[dict[str, Any]] = [
     },
 ]
 
+MEMORY_TOOL_NAMES = (
+    "memory_remember",
+    "memory_recall",
+    "memory_forget",
+    "memory_list",
+    "save_skill",
+    "load_skill",
+    "list_skills",
+    "delete_skill",
+)
+
+MEMORY_TOOLS: list[dict[str, Any]] = [
+    item for item in TOOLS if item["function"]["name"] in MEMORY_TOOL_NAMES
+]
+
+TOOLS = [item for item in TOOLS if item["function"]["name"] not in MEMORY_TOOL_NAMES]
+
 FILE_TOOL_NAMES = (
     "read_file",
     "write_file",
@@ -743,17 +760,6 @@ FILE_TOOLS: list[dict[str, Any]] = [
     },
 ]
 
-MEMORY_TOOL_NAMES = (
-    "memory_remember",
-    "memory_recall",
-    "memory_forget",
-    "memory_list",
-    "save_skill",
-    "load_skill",
-    "list_skills",
-    "delete_skill",
-)
-
 CODER_TOOL_NAMES = (
     *FILE_TOOL_NAMES,
     *MEMORY_TOOL_NAMES,
@@ -765,7 +771,7 @@ CODER_TOOL_NAMES = (
 
 CODER_TOOLS: list[dict[str, Any]] = [
     item
-    for item in [*FILE_TOOLS, *TOOLS]
+    for item in [*FILE_TOOLS, *TOOLS, *MEMORY_TOOLS]
     if item["function"]["name"] in CODER_TOOL_NAMES
 ]
 
