@@ -336,55 +336,6 @@ def handle_bot_commands(
     return (cmd, None)
 
 
-BOT_COMMAND_TITLES = {
-    "help": "Справка / Help",
-    "clear": "Очистить контекст / Clear",
-    "model": "Текущая модель / Current model",
-    "models": "Список моделей / Models",
-    "settings": "Настройки / Settings",
-    "coder": "Кодер-режим / Coder mode",
-    "reasoning": "Рассуждения / Reasoning",
-    "tools": "Инструменты / Tools",
-    "prompt": "Системный промпт / System prompt",
-    "task": "Журнал задач / Task log",
-}
-
-INLINE_OWNER_COMMANDS = (
-    "clear",
-    "model",
-    "models",
-    "settings",
-    "coder",
-    "reasoning",
-    "tools",
-    "prompt",
-    "task",
-)
-
-
-def inline_command_matches(query, is_owner) -> list[tuple[str, str]]:
-    stripped = (query or "").strip()
-    if not stripped.startswith("/"):
-        return []
-    parts = stripped[1:].split()
-    if not parts:
-        return []
-    head = parts[0].split("@", 1)[0].strip().lower()
-    if not head:
-        return []
-    parsed = handle_bot_commands(stripped)
-    if parsed is None:
-        names = [name for name in BOT_COMMAND_TITLES if name.startswith(head)]
-    else:
-        name = parsed[0].removesuffix("_status")
-        names = [name] if name in BOT_COMMAND_TITLES else []
-    return [
-        (f"/{name}", BOT_COMMAND_TITLES[name])
-        for name in names
-        if is_owner or name not in INLINE_OWNER_COMMANDS
-    ]
-
-
 def strip_role_tag(text: str, bot_name: str = "DanyBOT") -> str:
     low = text.strip().lower()
     if low.startswith(f"{bot_name.lower()}:"):
