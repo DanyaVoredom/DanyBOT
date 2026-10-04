@@ -306,7 +306,9 @@ _BOT_CMD_LOOKUP = {
 }
 
 
-def handle_bot_commands(text) -> tuple[str, Any] | None:
+def handle_bot_commands(
+    text, bot_username: str | None = None
+) -> tuple[str, Any] | None:
     stripped = text.strip()
     if not stripped.startswith("/"):
         return None
@@ -317,7 +319,9 @@ def handle_bot_commands(text) -> tuple[str, Any] | None:
     head = parts[0]
     arg = parts[1].strip() if len(parts) > 1 else ""
     if "@" in head:
-        head = head.split("@", 1)[0]
+        head, target_bot = head.split("@", 1)
+        if bot_username and target_bot.lower() != bot_username.lower():
+            return None
     cmd = _BOT_CMD_LOOKUP.get(head.lower())
     if cmd is None:
         return None
@@ -481,11 +485,17 @@ def _build_payload(builder) -> str:
 def _fsync_dir(directory) -> None:
     if os.name == "nt":
         return
-    fd = os.open(str(directory), os.O_RDONLY)
+    try:
+        fd = os.open(str(directory), os.O_RDONLY)
+    except OSError:
+        return
     try:
         os.fsync(fd)
+    except OSError:
+        pass
     finally:
-        os.close(fd)
+        with contextlib.suppress(OSError):
+            os.close(fd)
 
 
 def _write_text_atomic(path, text) -> bool:
@@ -749,22 +759,50 @@ def save_history_from(store, history_file, logger) -> bool:
 MAX_RECENT_IDS = 5000
 MAX_SEEN_MSG_KEYS = 20000
 _EVICT_BATCH = 1000
+_SET_ORDERS: dict[int, deque] = {}
 
 
 def _evict_oldest(target, limit: int) -> None:
     overflow = len(target) - limit
     if overflow <= 0:
         return
-    mapping = isinstance(target, dict)
-    for key in list(target)[: min(overflow, _EVICT_BATCH)]:
-        if mapping:
+    if isinstance(target, dict):
+        for key in list(target)[: min(overflow, _EVICT_BATCH)]:
             target.pop(key, None)
-        else:
+        return
+    target_id = id(target)
+    order = _SET_ORDERS.get(target_id)
+    if order:
+        evicted = 0
+        batch = min(overflow, _EVICT_BATCH)
+        while order and evicted < batch:
+            old_key = order.popleft()
+            if old_key in target:
+                target.discard(old_key)
+                evicted += 1
+        if len(target) == 0:
+            _SET_ORDERS.pop(target_id, None)
+        overflow = len(target) - limit
+    if overflow > 0:
+        for key in list(target)[: min(overflow, _EVICT_BATCH)]:
             target.discard(key)
 
 
 def _remember_key(target, key, limit: int) -> None:
-    target.add(key)
+    if isinstance(target, dict):
+        target[key] = None
+    else:
+        target.add(key)
+        target_id = id(target)
+        if len(target) == 1:
+            order = deque([key])
+            _SET_ORDERS[target_id] = order
+        else:
+            order = _SET_ORDERS.get(target_id)
+            if order is None:
+                order = deque()
+                _SET_ORDERS[target_id] = order
+            order.append(key)
     _evict_oldest(target, limit)
 
 
@@ -1487,8 +1525,8 @@ async def stream_answer(
                 text = f"{text}\n\n{INTERRUPTED_NOTICE}"
             if logger is not None:
                 logger.info("Ответ в чате %s прерван", chat_id)
-            with contextlib.suppress(Exception):
-                await deliver(text)
+            with contextlib.suppress(BaseException):
+                await asyncio.shield(deliver(text))
             raise
         full_answer = result or "".join(state["answer_parts"])
         await deliver(_final_text(state, render, full_answer, error))

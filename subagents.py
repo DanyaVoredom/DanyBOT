@@ -249,7 +249,7 @@ async def run_subagent(
                     temperature=0.7,
                     max_tokens=_RUNTIME["max_tokens"],
                     stream=False,
-                    tools=cast(Any, selected_tools),
+                    tools=cast(Any, selected_tools if selected_tools else None),
                 ),
                 timeout=_RUNTIME["timeout"],
             )

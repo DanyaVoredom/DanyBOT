@@ -91,12 +91,12 @@ SANITIZE_PROMPT = _env_str(
 TRIGGER_RE = core.TRIGGER_RE
 
 EDIT_INTERVAL = max(0.2, _env_float("EDIT_INTERVAL", 1.0))
-GROUP_HISTORY_LIMIT = max(2, _env_int("GROUP_HISTORY_LIMIT", 100000))
-DM_HISTORY_LIMIT = max(2, _env_int("DM_HISTORY_LIMIT", 100000))
-LIVE_HISTORY_LIMIT = max(2, _env_int("LIVE_HISTORY_LIMIT", 100000))
+GROUP_HISTORY_LIMIT = max(2, _env_int("GROUP_HISTORY_LIMIT", 50))
+DM_HISTORY_LIMIT = max(2, _env_int("DM_HISTORY_LIMIT", 100))
+LIVE_HISTORY_LIMIT = max(2, _env_int("LIVE_HISTORY_LIMIT", 50))
 MAX_TOKENS = max(64, _env_int("MAX_TOKENS", 65536))
 MAX_REQUEST_LEN = max(100, _env_int("MAX_REQUEST_LEN", 1000000))
-TOOL_CONTEXT_MESSAGES = max(8, _env_int("TOOL_CONTEXT_MESSAGES", 100000))
+TOOL_CONTEXT_MESSAGES = max(8, _env_int("TOOL_CONTEXT_MESSAGES", 50))
 TOOL_MAX_ROUNDS = max(1, _env_int("TOOL_MAX_ROUNDS", 100000))
 REQUEST_TIMEOUT = max(10.0, _env_float("REQUEST_TIMEOUT", 600.0))
 AI_RETRY_ATTEMPTS = max(1, _env_int("AI_RETRY_ATTEMPTS", 5))
@@ -719,7 +719,9 @@ async def stream_with_tools(
                 allowed,
             )
             if slot["name"] in SANITIZED_TOOLS and sanitize_tools:
-                return await sanitize_tool_output(result, model)
+                return await sanitize_tool_output(
+                    result, model, unrestricted=unrestricted
+                )
             return result
 
         results: list[Any] = list(
@@ -787,7 +789,10 @@ async def fetch_live_messages(chat_id, limit, client=None):
         text = m.message or ""
         if not text.strip():
             continue
-        role = "assistant" if getattr(m, "out", False) else "user"
+        if getattr(m, "out", False):
+            role = "user" if bool(TRIGGER_RE.search(text)) else "assistant"
+        else:
+            role = "user"
         out.append({"role": role, "content": text})
     out.reverse()
     return out
@@ -986,7 +991,9 @@ async def handler(event: Any):
         HISTORY_SAVER.mark_dirty()
     live = await fetch_live_messages(chat_id, LIVE_HISTORY_LIMIT)
     if not live:
-        live = [{"role": "user", "content": prompt}]
+        async with ctx_lock:
+            cached = list(chat_history.get(chat_id, []))
+        live = cached if cached else [{"role": "user", "content": prompt}]
     messages = [{"role": "system", "content": system_fn(chat_id)}, *live]
 
     if is_self:

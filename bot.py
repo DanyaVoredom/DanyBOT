@@ -492,11 +492,7 @@ def _is_via_own_bot(message) -> bool:
         return True
     via_username = (getattr(via, "username", None) or "").strip().lower()
     own_username = (bot_username or "").strip().lower()
-    return bool(
-        via_username
-        and own_username
-        and (via_username in own_username or own_username in via_username)
-    )
+    return bool(via_username and own_username and via_username == own_username)
 
 
 def _prune_prompts(now):
@@ -615,7 +611,6 @@ async def handler(event: Any):
         logger.debug(
             "Бот: инлайн-сообщение %s обрабатывается правкой, пропускаю", msg_id
         )
-        _claim_prompt(sender_id, text)
     elif via_msg is not None:
         logger.debug("Бот: инлайн через чужой бот %r, игнорирую", via_msg)
     elif _claim_prompt(sender_id, text):
@@ -637,7 +632,7 @@ async def handler(event: Any):
                 replied_text = reply_msg.message.strip()
 
     try:
-        command = handle_bot_commands(text)
+        command = handle_bot_commands(text, bot_username)
     except (KeyError, IndexError, TypeError, AttributeError, ValueError):
         command = None
 
@@ -1228,14 +1223,14 @@ async def chosen_inline_handler(event: Any):
     if article_id.startswith("cmd:"):
         return
     is_owner = sender_id in userbot.OWNER_IDS
-    if not is_owner and not _claim_prompt(sender_id, prompt):
+    claimed = _claim_prompt(sender_id, prompt)
+    if not is_owner and not claimed:
         logger.info(
             "Бот: инлайн-результат %s вне чата от %s не подтверждён",
             article_id,
             sender_id,
         )
         return
-    _claim_prompt(sender_id, prompt)
     logger.info("Бот: инлайн-результат %s от %s", article_id, sender_id)
     client = bot_client or get_bot_client()
     model = model_overrides.get(sender_id, userbot.DANYAPI_MODEL)
@@ -1263,17 +1258,21 @@ async def chosen_inline_handler(event: Any):
             sender_id, rounds=rounds, tools=calls_made, token=record["token"]
         )
 
+    async def _noop(_part):
+        pass
+
     async def run_stream():
         return await userbot.stream_with_tools(
             messages,
             model,
             sender_id,
-            lambda part: None,
-            lambda part: None,
+            _noop,
+            _noop,
             client_override=client,
             tools=tools_module.BOT_TOOLS if is_owner else tools_module.PUBLIC_TOOLS,
             verify_tools=not is_owner,
             sanitize_tools=userbot.SANITIZE_ENABLED,
+            unrestricted=is_owner,
             stats=_bot_stats,
             on_progress=on_progress,
         )

@@ -20,6 +20,7 @@ import urllib.parse
 from pathlib import Path
 from typing import Any
 
+import httpcore
 import httpx
 from telethon.errors import RPCError
 
@@ -789,9 +790,7 @@ PUBLIC_TOOLS: list[dict[str, Any]] = [
     if item["function"]["name"] not in OWNER_ONLY_TOOLS
 ]
 
-SUBAGENT_EXCLUDED_TOOLS = frozenset(
-    {"run_subagent", "run_shell", *FILE_TOOL_NAMES, *MEMORY_TOOL_NAMES}
-)
+SUBAGENT_EXCLUDED_TOOLS = frozenset({"run_subagent", "run_shell", *FILE_TOOL_NAMES})
 
 SUBAGENT_EXCLUDED_UNRESTRICTED = frozenset({"run_subagent"})
 
@@ -1003,15 +1002,105 @@ async def _tool_run_shell(arguments, chat_id, client, stats, unrestricted=False)
     return f"{result}\n{note}" if note else result
 
 
+async def _resolve_addrs(host, port):
+    loop = asyncio.get_running_loop()
+    infos = await loop.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    return [info[4][0] for info in infos]
+
+
+NAT64_PREFIX = ipaddress.IPv6Network("64:ff9b::/96")
+IPV4_COMPAT_PREFIX = ipaddress.IPv6Network("::/96")
+
+
+def _is_public_addr(addr) -> bool:
+    try:
+        ip = ipaddress.ip_address(addr)
+    except ValueError:
+        return False
+    if isinstance(ip, ipaddress.IPv6Address):
+        embedded = ip.ipv4_mapped
+        if embedded is None:
+            embedded = ip.sixtofour
+        if embedded is None and ip.teredo is not None:
+            embedded = ip.teredo[1]
+        if embedded is None:
+            if ip in NAT64_PREFIX or ip in IPV4_COMPAT_PREFIX:
+                return False
+        else:
+            ip = embedded
+    return bool(
+        ip.is_global
+        and not ip.is_multicast
+        and not ip.is_reserved
+        and not ip.is_loopback
+    )
+
+
+class _SafeNetworkBackend(httpcore.AsyncNetworkBackend):
+    def __init__(self, backend: httpcore.AsyncNetworkBackend) -> None:
+        self._backend = backend
+
+    async def connect_tcp(
+        self,
+        host: str,
+        port: int,
+        timeout: float | None = None,
+        local_address: str | None = None,
+        socket_options: Any = None,
+    ) -> httpcore.AsyncNetworkStream:
+        try:
+            ip = ipaddress.ip_address(host)
+            if not _is_public_addr(str(ip)):
+                raise httpx.ConnectError(f"Адрес заблокирован: {host}")
+            target_ip = str(ip)
+        except ValueError:
+            addrs = await _resolve_addrs(host, port)
+            if not addrs:
+                raise httpx.ConnectError(f"Не удалось разрешить хост {host}.") from None
+            for addr in addrs:
+                if not _is_public_addr(addr):
+                    raise httpx.ConnectError(
+                        f"Адрес заблокирован: {host} -> {addr}"
+                    ) from None
+            target_ip = str(addrs[0])
+        return await self._backend.connect_tcp(
+            target_ip,
+            port,
+            timeout=timeout,
+            local_address=local_address,
+            socket_options=socket_options,
+        )
+
+    async def connect_unix_socket(
+        self,
+        path: str,
+        timeout: float | None = None,
+        socket_options: Any = None,
+    ) -> httpcore.AsyncNetworkStream:
+        return await self._backend.connect_unix_socket(
+            path, timeout=timeout, socket_options=socket_options
+        )
+
+    async def sleep(self, seconds: float) -> None:
+        await self._backend.sleep(seconds)
+
+
 _httpx_singleton = None
 _httpx_loop = None
 _httpx_closing: set[Any] = set()
 
 
 def _build_httpx_client() -> httpx.AsyncClient:
+    transport = httpx.AsyncHTTPTransport(
+        limits=httpx.Limits(max_keepalive_connections=20, keepalive_expiry=30.0)
+    )
+    transport._pool._network_backend = _SafeNetworkBackend(
+        transport._pool._network_backend
+    )
     return httpx.AsyncClient(
         timeout=30,
         follow_redirects=True,
+        transport=transport,
         headers={
             "User-Agent": (
                 "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
@@ -1019,7 +1108,6 @@ def _build_httpx_client() -> httpx.AsyncClient:
             ),
             "Accept-Language": "en-US,en;q=0.9",
         },
-        limits=httpx.Limits(max_keepalive_connections=20, keepalive_expiry=30.0),
     )
 
 
@@ -1146,40 +1234,6 @@ async def _tool_web_search(arguments, chat_id, client, stats, unrestricted=False
     if failures:
         return f"Ошибка поиска: {'; '.join(failures)}"
     return "Ничего не найдено."
-
-
-async def _resolve_addrs(host, port):
-    loop = asyncio.get_running_loop()
-    infos = await loop.getaddrinfo(host, port, type=socket.SOCK_STREAM)
-    return [info[4][0] for info in infos]
-
-
-NAT64_PREFIX = ipaddress.IPv6Network("64:ff9b::/96")
-IPV4_COMPAT_PREFIX = ipaddress.IPv6Network("::/96")
-
-
-def _is_public_addr(addr) -> bool:
-    try:
-        ip = ipaddress.ip_address(addr)
-    except ValueError:
-        return False
-    if isinstance(ip, ipaddress.IPv6Address):
-        embedded = ip.ipv4_mapped
-        if embedded is None:
-            embedded = ip.sixtofour
-        if embedded is None and ip.teredo is not None:
-            embedded = ip.teredo[1]
-        if embedded is None:
-            if ip in NAT64_PREFIX or ip in IPV4_COMPAT_PREFIX:
-                return False
-        else:
-            ip = embedded
-    return bool(
-        ip.is_global
-        and not ip.is_multicast
-        and not ip.is_reserved
-        and not ip.is_loopback
-    )
 
 
 async def _check_public_url(url: str) -> str:
@@ -1707,6 +1761,10 @@ async def _run_search_subprocess(root, glob_pat, pattern, limit) -> tuple[list, 
         await _kill_process(proc)
         _close_pipes(proc)
         return [], f"Таймаут поиска: {SEARCH_TIMEOUT}s"
+    except asyncio.CancelledError:
+        await _kill_process(proc)
+        _close_pipes(proc)
+        raise
     if proc.returncode != 0:
         detail = err.decode("utf-8", errors="replace").strip()[-200:]
         return [], f"сканер поиска не отработал: {detail}"

@@ -8294,8 +8294,13 @@ class InlineClaimTest(BotTestCase):
         self.addCleanup(setattr, bot, "bot_id", saved_id)
         self.addCleanup(setattr, bot, "bot_username", saved_user)
         bot.bot_id = 0
-        bot.bot_username = "danybot"
+        bot.bot_username = "danybot_bot"
         self.assertTrue(bot._is_via_own_bot(_FakeMessage("x", via_bot=_VIA_BOT)))
+        self.assertFalse(
+            bot._is_via_own_bot(
+                _FakeMessage("x", via_bot=SimpleNamespace(id=999, username="danybot"))
+            )
+        )
         self.assertFalse(
             bot._is_via_own_bot(
                 _FakeMessage("x", via_bot=SimpleNamespace(id=999, username="other_bot"))
@@ -12151,6 +12156,238 @@ class MainRunTest(BotTestCase):
         self.addCleanup(setattr, self.main, "run", saved)
         self.main.run = interrupted
         self.main.main()
+
+
+class RegressionFixesTest(BotTestCase):
+    def test_chosen_inline_handler_callbacks_are_async(self):
+        saved_stream = userbot.stream_with_tools
+        self.addCleanup(setattr, userbot, "stream_with_tools", saved_stream)
+        seen = {}
+
+        async def capture_stream(
+            messages, model, chat_id, on_delta, on_reasoning, **kwargs
+        ):
+            await on_delta("chunk")
+            await on_reasoning("reason")
+            seen["delta"] = True
+            seen["reasoning"] = True
+            seen["unrestricted"] = kwargs.get("unrestricted")
+            return "done"
+
+        userbot.stream_with_tools = capture_stream
+        saved_client = bot.bot_client
+        self.addCleanup(setattr, bot, "bot_client", saved_client)
+
+        class _Client:
+            async def edit_inline_message(self, inline_message_id, text):
+                return True
+
+        bot.bot_client = _Client()
+        owner_id = 99999
+        userbot.OWNER_IDS.add(owner_id)
+        self.addCleanup(userbot.OWNER_IDS.discard, owner_id)
+        event = SimpleNamespace(
+            result_id="ask",
+            query="test",
+            sender_id=owner_id,
+            inline_message_id="im1",
+        )
+        asyncio.run(bot.chosen_inline_handler(event))
+        self.assertTrue(seen.get("delta"))
+        self.assertTrue(seen.get("reasoning"))
+        self.assertTrue(seen.get("unrestricted"))
+
+    def test_foreign_bot_command_is_ignored(self):
+        self.assertIsNone(core.handle_bot_commands("/help@other_bot", "danybot"))
+        self.assertEqual(
+            core.handle_bot_commands("/help@danybot", "danybot"), ("help", None)
+        )
+        self.assertEqual(core.handle_bot_commands("/help", "danybot"), ("help", None))
+
+    def test_inline_claim_race_preserves_third_party_answer(self):
+        bot.inline_prompts.clear()
+        self.addCleanup(bot.inline_prompts.clear)
+        results = bot.build_inline_results("вопрос", 12345)
+        text = cast(Any, results[0].input_message_content).message_text
+        via = SimpleNamespace(
+            id=bot.bot_id or 42, is_bot=True, username=bot.bot_username or "danybot"
+        )
+        msg = _FakeMessage(text, via_bot=via)
+        event = _FakeHandlerEvent(msg, chat_id=-100, sender_id=12345)
+        saved_stream = core.stream_answer
+        self.addCleanup(setattr, core, "stream_answer", saved_stream)
+        asyncio.run(bot.handler(event))
+        self.assertTrue(bot._claim_prompt(12345, "вопрос"))
+
+    def test_fetch_live_messages_marks_owner_db_as_user(self):
+        class _Client:
+            async def get_messages(self, chat_id, limit=20):
+                return [
+                    SimpleNamespace(message=".db вопрос владельца", out=True),
+                    SimpleNamespace(message="просто ответ", out=True),
+                    SimpleNamespace(message="чужой текст", out=False),
+                ]
+
+        out = asyncio.run(userbot.fetch_live_messages(1, 5, _Client()))
+        self.assertEqual(
+            out,
+            [
+                {"role": "user", "content": "чужой текст"},
+                {"role": "assistant", "content": "просто ответ"},
+                {"role": "user", "content": ".db вопрос владельца"},
+            ],
+        )
+
+    def test_sanitize_tool_output_honors_unrestricted_in_stream(self):
+        seen = {}
+
+        async def capture_sanitize(output, model, unrestricted=False):
+            seen["unrestricted"] = unrestricted
+            return output
+
+        saved_sanitize = userbot.sanitize_tool_output
+        self.addCleanup(setattr, userbot, "sanitize_tool_output", saved_sanitize)
+        userbot.sanitize_tool_output = capture_sanitize
+
+        async def fake_execute(
+            name,
+            args,
+            chat_id,
+            client=None,
+            stats=None,
+            unrestricted=False,
+            allowed=None,
+        ):
+            return "output"
+
+        saved_execute = userbot.execute_tool
+        self.addCleanup(setattr, userbot, "execute_tool", saved_execute)
+        userbot.execute_tool = fake_execute
+
+        fake_ai = FakeAI(
+            [
+                [
+                    make_chunk(
+                        make_delta(
+                            tool_calls=[
+                                make_tc(
+                                    tc_id="c1",
+                                    name="run_shell",
+                                    arguments='{"command":"ls"}',
+                                )
+                            ]
+                        )
+                    )
+                ],
+                [make_chunk(make_delta(content="ok"))],
+            ]
+        )
+        saved_ai = userbot.ai
+        self.addCleanup(setattr, userbot, "ai", saved_ai)
+        userbot.ai = fake_ai
+
+        async def noop(_p):
+            pass
+
+        asyncio.run(
+            userbot.stream_with_tools(
+                [],
+                "m",
+                1,
+                noop,
+                noop,
+                tools=userbot.TOOLS,
+                unrestricted=True,
+            )
+        )
+        self.assertTrue(seen.get("unrestricted"))
+
+    def test_default_history_limits_are_sane(self):
+        self.assertLess(userbot.GROUP_HISTORY_LIMIT, 1000)
+        self.assertLess(userbot.DM_HISTORY_LIMIT, 1000)
+        self.assertLess(userbot.LIVE_HISTORY_LIMIT, 1000)
+        self.assertLess(userbot.TOOL_CONTEXT_MESSAGES, 1000)
+
+    def test_memory_handles_none_chat_id(self):
+        tmp = Path(tempfile.mkdtemp(prefix="danybot_mem_none_"))
+        self.addCleanup(shutil.rmtree, tmp, True)
+        self.addCleanup(setattr, memory, "DATA_DIR", memory.DATA_DIR)
+        self.addCleanup(setattr, memory, "DB_PATH", memory.DB_PATH)
+        memory.DATA_DIR = tmp
+        memory.DB_PATH = tmp / "mem.db"
+        memory._initialized.clear()
+
+        res = memory.remember(None, "key1", "val1")
+        self.assertTrue(res["ok"])
+        recalled = memory.recall(None, "key1")
+        self.assertEqual(recalled["items"][0]["value"], "val1")
+        listed = memory.list_memories(None)
+        self.assertEqual(listed["count"], 1)
+        st = memory.stats(None)
+        self.assertEqual(st["chat_id"], 0)
+        forgot = memory.forget(None, "key1")
+        self.assertEqual(forgot["deleted"], 1)
+
+    def test_memory_created_updated_status_not_reliant_on_time_equality(self):
+        tmp = Path(tempfile.mkdtemp(prefix="danybot_mem_stat_"))
+        self.addCleanup(shutil.rmtree, tmp, True)
+        self.addCleanup(setattr, memory, "DATA_DIR", memory.DATA_DIR)
+        self.addCleanup(setattr, memory, "DB_PATH", memory.DB_PATH)
+        memory.DATA_DIR = tmp
+        memory.DB_PATH = tmp / "mem.db"
+        memory._initialized.clear()
+
+        with mock.patch.object(memory, "_now", lambda: 1000.0):
+            first = memory.remember(1, "k", "v1")
+            second = memory.remember(1, "k", "v2")
+        self.assertEqual(first["action"], "created")
+        self.assertEqual(second["action"], "updated")
+
+    def test_subagent_tools_none_when_empty(self):
+        ai = SubagentsTest._AI("done")
+        seen_calls = []
+
+        class InterceptCompletions:
+            def __init__(self, orig):
+                self._orig = orig
+
+            async def create(self, **kwargs):
+                seen_calls.append(kwargs)
+                return await self._orig.create(**kwargs)
+
+        ai.chat.completions = InterceptCompletions(ai.chat.completions)
+        subagents.configure(ai=ai, model="m", enabled=True)
+        res = asyncio.run(
+            subagents.run_subagent("task", tool_names=["nonexistent_tool_name"])
+        )
+        self.assertTrue(res["ok"])
+        self.assertIsNone(seen_calls[0].get("tools"))
+
+    def test_subagent_has_memory_tools_by_default(self):
+        names = {t["function"]["name"] for t in subagents._select_tools(None)}
+        self.assertIn("memory_recall", names)
+        self.assertIn("memory_list", names)
+        self.assertIn("save_skill", names)
+
+    def test_search_subprocess_killed_on_cancellation(self):
+        proc = SimpleNamespace(
+            pid=99999,
+            returncode=None,
+            communicate=mock.AsyncMock(side_effect=asyncio.CancelledError),
+            kill=mock.Mock(),
+            wait=mock.AsyncMock(return_value=0),
+        )
+        with (
+            mock.patch.object(
+                asyncio, "create_subprocess_exec", mock.AsyncMock(return_value=proc)
+            ),
+            mock.patch.object(
+                tools_module, "_kill_process", mock.AsyncMock()
+            ) as kill_mock,
+            self.assertRaises(asyncio.CancelledError),
+        ):
+            asyncio.run(tools_module._run_search_subprocess(Path("."), "*", "pat", 10))
+        kill_mock.assert_called_once_with(proc)
 
 
 def run_unit_tests():

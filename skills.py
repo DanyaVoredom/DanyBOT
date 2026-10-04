@@ -125,19 +125,22 @@ def save_skill(name: str, description: str, body: str, tags: Any = None) -> dict
     tags_clean = _clean_tags(tags)
     now = _now()
     with closing(_connect()) as conn:
+        existing = conn.execute(
+            "SELECT id FROM skills WHERE name=?", (name,)
+        ).fetchone()
         cur = conn.execute(
             "INSERT INTO skills (name, description, body, tags, created_at, updated_at) "
             "VALUES (?, ?, ?, ?, ?, ?) "
             "ON CONFLICT(name) DO UPDATE SET "
             "description=excluded.description, body=excluded.body, "
             "tags=excluded.tags, updated_at=excluded.updated_at "
-            "RETURNING id, created_at",
+            "RETURNING id",
             (name, description, body, tags_clean, now, now),
         )
         row = cur.fetchone()
         _prune(conn, name)
         conn.commit()
-    action = "created" if row["created_at"] == now else "updated"
+    action = "updated" if existing is not None else "created"
     return {"ok": True, "action": action, "id": row["id"], "name": name}
 
 

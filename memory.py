@@ -64,12 +64,22 @@ def _connect():
     return conn
 
 
-def _prune(conn, chat_id: int) -> None:
+def _chat_id(chat_id: Any) -> int:
+    if chat_id is None:
+        return 0
+    try:
+        return int(chat_id)
+    except (TypeError, ValueError):
+        return 0
+
+
+def _prune(conn, chat_id: Any) -> None:
+    cid = _chat_id(chat_id)
     conn.execute(
         "DELETE FROM memories WHERE chat_id=? AND id NOT IN ("
         "SELECT id FROM memories WHERE chat_id=? ORDER BY updated_at DESC, id DESC LIMIT ?"
         ")",
-        (int(chat_id), int(chat_id), MAX_ROWS_PER_CHAT),
+        (cid, cid, MAX_ROWS_PER_CHAT),
     )
 
 
@@ -112,7 +122,7 @@ def _row_to_dict(row):
     }
 
 
-def remember(chat_id: int, key: str, value: str, tags: Any = None) -> dict:
+def remember(chat_id: Any, key: str, value: str, tags: Any = None) -> dict:
     key = (key or "").strip()[:MAX_KEY]
     value = str(value or "")[:MAX_VALUE]
     if not key:
@@ -121,23 +131,29 @@ def remember(chat_id: int, key: str, value: str, tags: Any = None) -> dict:
         return {"ok": False, "error": "Пустое значение."}
     tags_clean = _clean_tags(tags)
     now = _now()
+    cid = _chat_id(chat_id)
     with closing(_connect()) as conn:
+        existing = conn.execute(
+            "SELECT id FROM memories WHERE chat_id=? AND key=?",
+            (cid, key),
+        ).fetchone()
         cur = conn.execute(
             "INSERT INTO memories (chat_id, key, value, tags, created_at, updated_at) "
             "VALUES (?, ?, ?, ?, ?, ?) "
             "ON CONFLICT(chat_id, key) DO UPDATE SET "
             "value=excluded.value, tags=excluded.tags, updated_at=excluded.updated_at "
-            "RETURNING id, created_at",
-            (int(chat_id), key, value, tags_clean, now, now),
+            "RETURNING id",
+            (cid, key, value, tags_clean, now, now),
         )
         row = cur.fetchone()
-        _prune(conn, int(chat_id))
+        _prune(conn, cid)
         conn.commit()
-    action = "created" if row["created_at"] == now else "updated"
+    action = "updated" if existing is not None else "created"
     return {"ok": True, "action": action, "id": row["id"], "key": key}
 
 
-def recall(chat_id: int, key: str = "", query: str = "", limit: int = 10) -> dict:
+def recall(chat_id: Any, key: str = "", query: str = "", limit: int = 10) -> dict:
+    cid = _chat_id(chat_id)
     limit = max(1, min(int(limit or 10), MAX_LIMIT))
     key = (key or "").strip()[:MAX_KEY]
     query = (query or "").strip()[:MAX_QUERY]
@@ -145,7 +161,7 @@ def recall(chat_id: int, key: str = "", query: str = "", limit: int = 10) -> dic
         if key:
             cur = conn.execute(
                 "SELECT * FROM memories WHERE chat_id=? AND key=?",
-                (int(chat_id), key),
+                (cid, key),
             )
             row = cur.fetchone()
             if not row:
@@ -156,18 +172,19 @@ def recall(chat_id: int, key: str = "", query: str = "", limit: int = 10) -> dic
             cur = conn.execute(
                 "SELECT * FROM memories WHERE chat_id=? AND (key LIKE ? OR value LIKE ? OR tags LIKE ?) "
                 "ORDER BY updated_at DESC LIMIT ?",
-                (int(chat_id), like, like, like, limit),
+                (cid, like, like, like, limit),
             )
         else:
             cur = conn.execute(
                 "SELECT * FROM memories WHERE chat_id=? ORDER BY updated_at DESC LIMIT ?",
-                (int(chat_id), limit),
+                (cid, limit),
             )
         rows = cur.fetchall()
     return {"ok": True, "count": len(rows), "items": [_row_to_dict(r) for r in rows]}
 
 
-def forget(chat_id: int, key: str = "", mem_id: int = 0) -> dict:
+def forget(chat_id: Any, key: str = "", mem_id: int = 0) -> dict:
+    cid = _chat_id(chat_id)
     key = (key or "").strip()[:MAX_KEY]
     if not key and not mem_id:
         return {"ok": False, "error": "Нужен key или id."}
@@ -175,36 +192,36 @@ def forget(chat_id: int, key: str = "", mem_id: int = 0) -> dict:
         if key:
             cur = conn.execute(
                 "DELETE FROM memories WHERE chat_id=? AND key=?",
-                (int(chat_id), key),
+                (cid, key),
             )
         else:
             cur = conn.execute(
                 "DELETE FROM memories WHERE chat_id=? AND id=?",
-                (int(chat_id), int(mem_id)),
+                (cid, int(mem_id)),
             )
         conn.commit()
         deleted = cur.rowcount
     return {"ok": True, "deleted": deleted}
 
 
-def list_memories(chat_id: int, limit: int = 50) -> dict:
+def list_memories(chat_id: Any, limit: int = 50) -> dict:
+    cid = _chat_id(chat_id)
     limit = max(1, min(int(limit or 50), MAX_LIMIT))
     with closing(_connect()) as conn:
         cur = conn.execute(
             "SELECT * FROM memories WHERE chat_id=? ORDER BY updated_at DESC LIMIT ?",
-            (int(chat_id), limit),
+            (cid, limit),
         )
         rows = cur.fetchall()
     return {"ok": True, "count": len(rows), "items": [_row_to_dict(r) for r in rows]}
 
 
-def stats(chat_id: int) -> dict:
+def stats(chat_id: Any) -> dict:
+    cid = _chat_id(chat_id)
     with closing(_connect()) as conn:
-        cur = conn.execute(
-            "SELECT COUNT(*) AS n FROM memories WHERE chat_id=?", (int(chat_id),)
-        )
+        cur = conn.execute("SELECT COUNT(*) AS n FROM memories WHERE chat_id=?", (cid,))
         n = cur.fetchone()["n"]
-    return {"ok": True, "chat_id": int(chat_id), "count": n, "db": DB_PATH.name}
+    return {"ok": True, "chat_id": cid, "count": n, "db": DB_PATH.name}
 
 
 def dumps(data):

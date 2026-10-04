@@ -23,8 +23,10 @@ RAW_CACHE_FILE = Path(__file__).parent / "proxy_cache.txt"
 
 PROTOCOLS = {"socks5", "socks4", "http"}
 
-VALIDATE_API_ID = _env_int("VALIDATE_API_ID", 0)
-VALIDATE_API_HASH = os.getenv("VALIDATE_API_HASH", "").strip()
+VALIDATE_API_ID = _env_int("VALIDATE_API_ID", 0) or _env_int("API_ID", 0)
+VALIDATE_API_HASH = (
+    os.getenv("VALIDATE_API_HASH", "").strip() or os.getenv("API_HASH", "").strip()
+)
 
 VALIDATION_ERRORS = (
     RPCError,
