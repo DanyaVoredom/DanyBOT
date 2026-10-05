@@ -1577,6 +1577,111 @@ class SystemForModeTest(BotTestCase):
             self.assertNotIn(forbidden, names)
 
 
+class RetryHelperTest(BotTestCase):
+    TRANSIENT = (
+        "APIConnectionError",
+        "APITimeoutError",
+        "RateLimitError",
+        "InternalServerError",
+        "ConflictError",
+        "WebSocketConnectionClosedError",
+        "WebSocketQueueFullError",
+    )
+    PERMANENT = (
+        "BadRequestError",
+        "AuthenticationError",
+        "PermissionDeniedError",
+        "NotFoundError",
+    )
+
+    def test_transient_names(self):
+        for name in self.TRANSIENT:
+            exc = type(name, (Exception,), {})()
+            self.assertTrue(core.is_transient_ai_error(exc), name)
+
+    def test_permanent_names_not_transient(self):
+        for name in self.PERMANENT:
+            exc = type(name, (Exception,), {})()
+            self.assertFalse(core.is_transient_ai_error(exc), name)
+
+    def test_timeout_and_oserror_are_transient(self):
+        self.assertTrue(core.is_transient_ai_error(asyncio.TimeoutError()))
+        self.assertTrue(core.is_transient_ai_error(OSError("reset")))
+
+    def test_status_code_transient(self):
+        for status in (408, 409, 429, 500, 502, 503):
+            exc = type("APIStatusError", (Exception,), {})()
+            exc.status_code = status
+            self.assertTrue(core.is_transient_ai_error(exc), status)
+
+    def test_status_code_permanent(self):
+        for status in (400, 401, 403, 404, 422):
+            exc = type("APIStatusError", (Exception,), {})()
+            exc.status_code = status
+            self.assertFalse(core.is_transient_ai_error(exc), status)
+
+    def test_retry_delay_backoff_and_cap(self):
+        self.assertEqual(core.retry_delay(0, base=1.0, cap=10.0), 1.0)
+        self.assertEqual(core.retry_delay(1, base=1.0, cap=10.0), 2.0)
+        self.assertEqual(core.retry_delay(2, base=1.0, cap=10.0), 4.0)
+        self.assertEqual(core.retry_delay(5, base=1.0, cap=10.0), 10.0)
+        self.assertEqual(core.retry_delay(0, base=0.0, cap=10.0), 0.0)
+
+    def test_call_with_retry_succeeds_after_transient(self):
+        calls = {"n": 0}
+
+        async def factory():
+            calls["n"] += 1
+            if calls["n"] < 3:
+                raise OSError("flaky")
+            return "ok"
+
+        seen = []
+        result = asyncio.run(
+            core.call_with_retry(
+                factory,
+                attempts=5,
+                base_delay=0,
+                max_delay=0,
+                on_retry=lambda exc, attempt, delay: seen.append(attempt),
+            )
+        )
+        self.assertEqual(result, "ok")
+        self.assertEqual(calls["n"], 3)
+        self.assertEqual(seen, [1, 2])
+
+    def test_call_with_retry_exhausts_and_raises(self):
+        calls = {"n": 0}
+
+        async def factory():
+            calls["n"] += 1
+            raise OSError("down")
+
+        with self.assertRaises(OSError):
+            asyncio.run(
+                core.call_with_retry(factory, attempts=3, base_delay=0, max_delay=0)
+            )
+        self.assertEqual(calls["n"], 3)
+
+    def test_call_with_retry_skips_permanent(self):
+        calls = {"n": 0}
+
+        async def factory():
+            calls["n"] += 1
+            raise ValueError("bad input")
+
+        with self.assertRaises(ValueError):
+            asyncio.run(core.call_with_retry(factory, attempts=5))
+        self.assertEqual(calls["n"], 1)
+
+    def test_call_with_retry_propagates_cancellation(self):
+        async def factory():
+            raise asyncio.CancelledError()
+
+        with self.assertRaises(asyncio.CancelledError):
+            asyncio.run(core.call_with_retry(factory, attempts=5))
+
+
 class EnvBoolTest(BotTestCase):
     def test_default_when_unset(self):
         os.environ.pop("DANYBOT_TEST_BOOL", None)

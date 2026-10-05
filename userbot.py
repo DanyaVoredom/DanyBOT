@@ -484,8 +484,9 @@ async def verify_tool_call(
         prompt = TOOL_VERIFY_PROMPT
         use_model = model
         max_tokens = VERIFY_TOKENS_TOOL
-    try:
-        resp = await asyncio.wait_for(
+
+    async def _call():
+        return await asyncio.wait_for(
             ai.chat.completions.create(
                 model=use_model,
                 messages=cast(
@@ -501,6 +502,18 @@ async def verify_tool_call(
             ),
             timeout=REQUEST_TIMEOUT,
         )
+
+    def _on_retry(exc, attempt, delay):
+        logger.info(
+            "Верификация %s: повтор %d через %.1fс после %r",
+            name,
+            attempt,
+            delay,
+            exc,
+        )
+
+    try:
+        resp = await core.call_with_retry(_call, on_retry=_on_retry)
     except (OpenAIError, OSError, ValueError, TypeError, asyncio.TimeoutError) as exc:
         logger.warning("Верификация %s недоступна: %r", name, exc)
         return False
@@ -537,8 +550,9 @@ async def sanitize_tool_output(
     if unrestricted or not SANITIZE_ENABLED or not output:
         return output
     use_model = SANITIZE_MODEL or model
-    try:
-        resp = await asyncio.wait_for(
+
+    async def _call():
+        return await asyncio.wait_for(
             ai.chat.completions.create(
                 model=use_model,
                 messages=cast(
@@ -554,6 +568,9 @@ async def sanitize_tool_output(
             ),
             timeout=REQUEST_TIMEOUT,
         )
+
+    try:
+        resp = await core.call_with_retry(_call)
     except (OpenAIError, OSError, ValueError, TypeError, asyncio.TimeoutError) as exc:
         logger.warning("Санитайзер недоступен: %r", exc)
         return "[вывод скрыт: ошибка санитайзера]"
@@ -610,17 +627,30 @@ async def stream_with_tools(
         working = core.trim_tool_history(working, TOOL_CONTEXT_MESSAGES)
         tool_calls: dict[int, dict[str, str]] = {}
         content_parts = []
-        raw_stream = await asyncio.wait_for(
-            ai.chat.completions.create(
-                model=model,
-                messages=cast(Any, working),
-                temperature=0.7,
-                max_tokens=MAX_TOKENS,
-                stream=True,
-                tools=cast(Any, tools if tools is not None else TOOLS),
-            ),
-            timeout=REQUEST_TIMEOUT,
-        )
+
+        async def _open_stream(messages=working):
+            return await asyncio.wait_for(
+                ai.chat.completions.create(
+                    model=model,
+                    messages=cast(Any, messages),
+                    temperature=0.7,
+                    max_tokens=MAX_TOKENS,
+                    stream=True,
+                    tools=cast(Any, tools if tools is not None else TOOLS),
+                ),
+                timeout=REQUEST_TIMEOUT,
+            )
+
+        def _on_retry(exc, attempt, delay, round_no=rounds):
+            logger.info(
+                "Стрим раунд %d: повтор %d через %.1fс после %r",
+                round_no,
+                attempt,
+                delay,
+                exc,
+            )
+
+        raw_stream = await core.call_with_retry(_open_stream, on_retry=_on_retry)
         stream = cast(Any, raw_stream)
         stream_iter = stream.__aiter__()
         try:
@@ -814,8 +844,12 @@ def models_text(chat_id) -> str:
 
 async def refresh_models():
     global MODELS
+
+    async def _call():
+        return await asyncio.wait_for(ai.models.list(), timeout=REQUEST_TIMEOUT)
+
     try:
-        models = await asyncio.wait_for(ai.models.list(), timeout=REQUEST_TIMEOUT)
+        models = await core.call_with_retry(_call)
         data = getattr(models, "data", None) or ()
         ids = [getattr(m, "id", None) for m in data]
         ids = [i for i in ids if isinstance(i, str) and i]

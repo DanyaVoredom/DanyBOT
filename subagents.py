@@ -245,11 +245,12 @@ async def run_subagent(
             messages = core.trim_tool_history(
                 messages, MAX_CONTEXT_MESSAGES, head_size=2
             )
-        try:
-            raw = await asyncio.wait_for(
+
+        async def _call(history=messages):
+            return await asyncio.wait_for(
                 ai.chat.completions.create(
                     model=use_model,
-                    messages=cast(Any, messages),
+                    messages=cast(Any, history),
                     temperature=0.7,
                     max_tokens=_RUNTIME["max_tokens"],
                     stream=False,
@@ -257,6 +258,18 @@ async def run_subagent(
                 ),
                 timeout=_RUNTIME["timeout"],
             )
+
+        def _on_retry(exc, attempt, delay):
+            logger.info(
+                "Субагент %s: повтор %d через %.1fс после %r",
+                subagent_name,
+                attempt,
+                delay,
+                exc,
+            )
+
+        try:
+            raw = await core.call_with_retry(_call, on_retry=_on_retry)
             message = raw.choices[0].message
         except (
             OSError,

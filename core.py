@@ -54,6 +54,68 @@ def _env_bool(name: str, default: bool) -> bool:
     return raw.lower() not in AUTO_OFF_WORDS
 
 
+AI_RETRY_ATTEMPTS = max(1, _env_int("AI_RETRY_ATTEMPTS", 5))
+AI_RETRY_BASE_DELAY = max(0.0, _env_float("AI_RETRY_BASE_DELAY", 0.5))
+AI_RETRY_MAX_DELAY = max(0.0, _env_float("AI_RETRY_MAX_DELAY", 20.0))
+
+_TRANSIENT_AI_NAMES = (
+    "APIConnectionError",
+    "APITimeoutError",
+    "RateLimitError",
+    "InternalServerError",
+    "ConflictError",
+    "WebSocketConnectionClosedError",
+    "WebSocketQueueFullError",
+)
+
+
+def retry_delay(
+    attempt: int, base: float | None = None, cap: float | None = None
+) -> float:
+    b = AI_RETRY_BASE_DELAY if base is None else max(0.0, base)
+    c = AI_RETRY_MAX_DELAY if cap is None else max(0.0, cap)
+    return min(c, b * (2 ** max(0, attempt)))
+
+
+def is_transient_ai_error(exc: BaseException) -> bool:
+    if isinstance(exc, (asyncio.TimeoutError, OSError)):
+        return True
+    if type(exc).__name__ in _TRANSIENT_AI_NAMES:
+        return True
+    status = getattr(exc, "status_code", None)
+    return isinstance(status, int) and (status >= 500 or status in (408, 409, 429))
+
+
+async def call_with_retry(
+    factory,
+    *,
+    attempts=None,
+    on_retry=None,
+    base_delay=None,
+    max_delay=None,
+):
+    tries = AI_RETRY_ATTEMPTS if attempts is None else max(1, int(attempts))
+    last = None
+    for attempt in range(tries):
+        try:
+            return await factory()
+        except asyncio.CancelledError:
+            raise
+        except BaseException as exc:
+            if not is_transient_ai_error(exc):
+                raise
+            last = exc
+            if attempt >= tries - 1:
+                break
+            delay = retry_delay(attempt, base_delay, max_delay)
+            if on_retry is not None:
+                on_retry(exc, attempt + 1, delay)
+            if delay > 0:
+                await asyncio.sleep(delay)
+    assert last is not None
+    raise last
+
+
 def _bool_command(name, arg):
     low = arg.strip().lower()
     if low in AUTO_ON_WORDS:
