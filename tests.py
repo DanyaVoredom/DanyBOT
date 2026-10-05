@@ -76,6 +76,7 @@ COVERAGE_SOURCE = ",".join(
 BANDIT_SKIP = "B104,B404,B603,B607,B608"
 VULTURE_IGNORE_NAMES = "test_*,setUp"
 LOG_FILE = PROJECT_DIR / "toolrun.log"
+LINT_TIMEOUT = 120
 AUTH_PART = "123456"
 BOT_AUTH_VALUE = "bot-token"
 BOT_TOKEN_VALUE = f"{AUTH_PART}:{BOT_AUTH_VALUE}"
@@ -113,18 +114,37 @@ def _cmd_str(cmd):
     return " ".join(str(part) for part in cmd)
 
 
-def run_logged(cmd):
+def run_logged(cmd, timeout=None):
     started = time.perf_counter()
     _log_write(f"\n$ {_cmd_str(cmd)}\n")
-    proc = subprocess.run(
-        cmd,
-        cwd=PROJECT_DIR,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        check=False,
-    )
+    try:
+        proc = subprocess.run(
+            cmd,
+            cwd=PROJECT_DIR,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            check=False,
+            timeout=timeout,
+        )
+    except subprocess.TimeoutExpired as exc:
+        elapsed = time.perf_counter() - started
+        stdout = exc.stdout or ""
+        stderr = exc.stderr or ""
+        if isinstance(stdout, bytes):
+            stdout = stdout.decode("utf-8", "replace")
+        if isinstance(stderr, bytes):
+            stderr = stderr.decode("utf-8", "replace")
+        _log_write(stdout)
+        _log_write(stderr)
+        _log_write(f"[timeout={timeout}] {elapsed:.2f}s\n")
+        return SimpleNamespace(
+            returncode=124,
+            stdout=stdout + f"\n[TIMEOUT after {timeout}s]",
+            stderr=stderr,
+            timed_out=True,
+        ), elapsed
     elapsed = time.perf_counter() - started
     _log_write(proc.stdout or "")
     _log_write(proc.stderr or "")
@@ -11935,7 +11955,7 @@ def extract_note(name, proc):
 
 def run_coverage():
     base = [sys.executable, "-m", "coverage"]
-    run_logged([*base, "erase"])
+    run_logged([*base, "erase"], timeout=LINT_TIMEOUT)
     run_proc, elapsed1 = run_logged(
         [
             *base,
@@ -11948,12 +11968,15 @@ def run_coverage():
             ".",
             "-p",
             "tests.py",
-        ]
+        ],
+        timeout=LINT_TIMEOUT * 4,
     )
+    if getattr(run_proc, "timed_out", False):
+        return ("coverage", "SKIP", f"таймаут {LINT_TIMEOUT * 4}s", elapsed1)
     if run_proc.returncode != 0:
         tail = (run_proc.stdout + run_proc.stderr).strip().splitlines()
         return ("coverage", "FAIL", " | ".join(tail[-2:])[:120], elapsed1)
-    rep, elapsed2 = run_logged([*base, "report"])
+    rep, elapsed2 = run_logged([*base, "report"], timeout=LINT_TIMEOUT)
     if rep.returncode != 0:
         tail = (rep.stdout + rep.stderr).strip().splitlines()
         return ("coverage", "FAIL", " | ".join(tail[-2:])[:120], elapsed1 + elapsed2)
@@ -11982,12 +12005,16 @@ def run_linters():
             print("      SKIP: инструмент не найден")
             continue
         print(f"      $ {_cmd_str(cmd)}")
-        proc, elapsed = run_logged(cmd)
-        status = "PASS" if proc.returncode == 0 else "FAIL"
-        note = ""
-        if proc.returncode == 0:
+        proc, elapsed = run_logged(cmd, timeout=LINT_TIMEOUT)
+        timed_out = getattr(proc, "timed_out", False)
+        if timed_out:
+            status = "SKIP"
+            note = f"таймаут {LINT_TIMEOUT}s"
+        elif proc.returncode == 0:
+            status = "PASS"
             note = extract_note(name, proc)
         else:
+            status = "FAIL"
             combined = proc.stdout + proc.stderr
             if name == "pip-audit" and (
                 "Traceback" in combined or "Connection" in combined

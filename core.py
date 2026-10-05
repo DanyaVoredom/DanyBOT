@@ -798,7 +798,7 @@ def _remember_key(target, key, limit: int) -> None:
         target.add(key)
         target_id = id(target)
         if len(target) == 1:
-            order = deque([key])
+            order: deque | None = deque([key])
             _SET_ORDERS[target_id] = order
         else:
             order = _SET_ORDERS.get(target_id)

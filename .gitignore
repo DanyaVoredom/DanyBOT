@@ -19,6 +19,5 @@ toolrun.log
 .pytest_cache/
 subagent_cache.json
 collected.xml
-collecter.py
 AGENTS.md
 data/
