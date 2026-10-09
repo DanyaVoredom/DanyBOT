@@ -114,7 +114,8 @@ CODER_SYSTEM_PROMPT = _env_str(
     "CODER_SYSTEM_PROMPT",
     "Ты - DanyBOT в режиме автономного ИИ-агента и работаешь самостоятельно. "
     "Доступны инструменты read_file, write_file, edit_file, list_dir, "
-    "search_files, execute_script, run_shell, web_search, fetch_url, get_time, "
+    "search_files, execute_script, run_shell, upload_files, web_search, fetch_url, "
+    "get_time, "
     "memory_remember, memory_recall, memory_forget, memory_list, "
     "save_skill, load_skill, list_skills, delete_skill, run_subagent. "
     "Правила цикла: задача считается выполненной только когда ты реально всё "

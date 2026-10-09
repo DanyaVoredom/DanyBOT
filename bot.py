@@ -21,10 +21,12 @@ from aiogram.exceptions import (
 from aiogram.types import (
     BotCommand,
     CallbackQuery,
+    FSInputFile,
     InlineKeyboardButton,
     InlineKeyboardMarkup,
     InlineQuery,
     InlineQueryResultArticle,
+    InputMediaDocument,
     InputTextMessageContent,
     Message,
 )
@@ -361,6 +363,29 @@ class BotClient:
         except (RPCError, OSError, ValueError, TypeError):
             entity.participants_count = None
         return entity
+
+    async def send_file(self, chat_id, files, caption=None):
+        target = _chat_ref(chat_id)
+        if isinstance(files, (str, bytes)) or hasattr(files, "read"):
+            items = [files]
+        else:
+            items = list(files)
+        if len(items) == 1:
+            return await _tg_call(
+                self.bot.send_document(
+                    chat_id=target,
+                    document=FSInputFile(str(items[0])),
+                    caption=caption or None,
+                )
+            )
+        media = [
+            InputMediaDocument(
+                media=FSInputFile(str(item)),
+                caption=caption or None if index == 0 else None,
+            )
+            for index, item in enumerate(items)
+        ]
+        return await _tg_call(self.bot.send_media_group(chat_id=target, media=media))
 
     async def close(self) -> None:
         with contextlib.suppress(Exception):
