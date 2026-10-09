@@ -753,47 +753,74 @@ async def stream_with_tools(
                 exc,
             )
 
-        raw_stream = await core.call_with_retry(_open_stream, on_retry=_on_retry)
-        stream = cast(Any, raw_stream)
-        stream_iter = stream.__aiter__()
-        try:
-            while True:
-                try:
-                    chunk = await asyncio.wait_for(
-                        stream_iter.__anext__(), timeout=REQUEST_TIMEOUT
-                    )
-                except StopAsyncIteration:
-                    break
-                if not chunk.choices:
-                    continue
-                delta = chunk.choices[0].delta
-                if delta:
-                    reasoning = getattr(delta, "reasoning_content", None)
-                    if not reasoning:
-                        reasoning = getattr(delta, "reasoning", None)
-                    if reasoning:
-                        await on_reasoning(reasoning)
-                if delta and delta.content:
-                    content_parts.append(delta.content)
-                    all_parts.append(delta.content)
-                    await on_delta(delta.content)
-                if delta and delta.tool_calls:
-                    for tc in delta.tool_calls:
-                        slot = tool_calls.setdefault(
-                            tc.index, {"id": "", "name": "", "arguments": ""}
+        stream_retry = 0
+        while True:
+            stream = None
+            emitted_output = False
+            retry_delay = 0.0
+            retry_stream = False
+            try:
+                raw_stream = await _open_stream()
+                stream = cast(Any, raw_stream)
+                stream_iter = stream.__aiter__()
+                while True:
+                    try:
+                        chunk = await asyncio.wait_for(
+                            stream_iter.__anext__(), timeout=REQUEST_TIMEOUT
                         )
-                        if tc.id:
-                            slot["id"] = tc.id
-                        if tc.function:
-                            if tc.function.name:
-                                slot["name"] = _merge_tool_name(
-                                    slot["name"], tc.function.name, allowed
-                                )
-                            if tc.function.arguments:
-                                slot["arguments"] += tc.function.arguments
-        finally:
-            with contextlib.suppress(Exception):
-                await stream.close()
+                    except StopAsyncIteration:
+                        break
+                    if not chunk.choices:
+                        continue
+                    delta = chunk.choices[0].delta
+                    if delta:
+                        reasoning = getattr(delta, "reasoning_content", None)
+                        if not reasoning:
+                            reasoning = getattr(delta, "reasoning", None)
+                        if reasoning:
+                            emitted_output = True
+                            await on_reasoning(reasoning)
+                    if delta and delta.content:
+                        emitted_output = True
+                        content_parts.append(delta.content)
+                        all_parts.append(delta.content)
+                        await on_delta(delta.content)
+                    if delta and delta.tool_calls:
+                        emitted_output = True
+                        for tc in delta.tool_calls:
+                            slot = tool_calls.setdefault(
+                                tc.index, {"id": "", "name": "", "arguments": ""}
+                            )
+                            if tc.id:
+                                slot["id"] = tc.id
+                            if tc.function:
+                                if tc.function.name:
+                                    slot["name"] = _merge_tool_name(
+                                        slot["name"], tc.function.name, allowed
+                                    )
+                                if tc.function.arguments:
+                                    slot["arguments"] += tc.function.arguments
+            except asyncio.CancelledError:
+                raise
+            except Exception as exc:
+                retry_stream = (
+                    not emitted_output
+                    and core.is_transient_ai_error(exc)
+                    and stream_retry < core.AI_RETRY_ATTEMPTS - 1
+                )
+                if not retry_stream:
+                    raise
+                stream_retry += 1
+                retry_delay = core.retry_delay(stream_retry - 1)
+                _on_retry(exc, stream_retry, retry_delay)
+            finally:
+                if stream is not None:
+                    with contextlib.suppress(Exception):
+                        await stream.close()
+            if not retry_stream:
+                break
+            if retry_delay > 0:
+                await asyncio.sleep(retry_delay)
         if not tool_calls:
             _report_progress(on_progress, rounds, calls_made)
             return "".join(all_parts)

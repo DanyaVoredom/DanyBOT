@@ -71,6 +71,19 @@ _TRANSIENT_AI_NAMES = (
     "WebSocketQueueFullError",
 )
 
+_RATE_LIMIT_MARKERS = (
+    "rate limit",
+    "rate_limit",
+    "rate-limit",
+    "too many requests",
+    "too many request",
+    "too frequent",
+    "throttl",
+    "requests per minute",
+    "tokens per minute",
+    "request limit exceeded",
+)
+
 
 def retry_delay(
     attempt: int, base: float | None = None, cap: float | None = None
@@ -86,7 +99,21 @@ def is_transient_ai_error(exc: BaseException) -> bool:
     if type(exc).__name__ in _TRANSIENT_AI_NAMES:
         return True
     status = getattr(exc, "status_code", None)
-    return isinstance(status, int) and (status >= 500 or status in (408, 409, 429))
+    if isinstance(status, int) and (status >= 500 or status in (408, 409, 429)):
+        return True
+    return is_rate_limit_error(exc)
+
+
+def is_rate_limit_error(exc: BaseException) -> bool:
+    if type(exc).__name__ == "RateLimitError":
+        return True
+    parts = [str(exc), str(getattr(exc, "message", "") or "")]
+    body = getattr(exc, "body", None)
+    if body is not None:
+        with contextlib.suppress(TypeError, ValueError):
+            parts.append(json.dumps(body, ensure_ascii=False))
+    message = " ".join(parts).lower()
+    return any(marker in message for marker in _RATE_LIMIT_MARKERS)
 
 
 async def call_with_retry(
@@ -1566,7 +1593,7 @@ async def stream_answer(
             error = exc
         except asyncio.CancelledError:
             partial = "".join(state["answer_parts"])
-            text = _final_text(state, render, partial, None)
+            text = _final_text(state, render, partial, None, prefix=prefix)
             if text.strip() in ("", "…", l10n.t("empty_answer")):
                 text = l10n.t("interrupted_notice")
             else:
@@ -1577,7 +1604,21 @@ async def stream_answer(
                 await asyncio.shield(deliver(text))
             raise
         full_answer = result or "".join(state["answer_parts"])
-        await deliver(_final_text(state, render, full_answer, error))
+        error_detail = (
+            _format_error_for_user(error)
+            if isinstance(error, userbot_module.OpenAIError)
+            else ""
+        )
+        await deliver(
+            _final_text(
+                state,
+                render,
+                full_answer,
+                error,
+                error_detail=error_detail,
+                prefix=prefix,
+            )
+        )
     finally:
         if placeholder_id is not None:
             store.recent_reply_ids.discard((chat_id, placeholder_id))
@@ -1588,19 +1629,41 @@ async def stream_answer(
     return full_answer
 
 
-def _final_text(state, render, full_answer, error):
+def _final_text(state, render, full_answer, error, error_detail="", prefix=""):
     final_text = render()
     stripped = final_text.strip()
-    if stripped and stripped != "…":
+    if stripped and stripped not in ("…", prefix.strip()):
         text = final_text
     elif full_answer.strip():
         text = full_answer
-    elif state["reasoning_parts"] or state["tool_parts"]:
-        text = final_text
     elif error is not None:
         text = l10n.t("error_notice")
     else:
         text = l10n.t("empty_answer")
     if error is not None and text != l10n.t("error_notice"):
         text = f"{text}\n\n{l10n.t('error_notice')}"
+    if error_detail:
+        text = f"{text}\n\n{error_detail}"
     return text
+
+
+def _format_error_for_user(error) -> str:
+    detail = getattr(error, "message", None) or str(error)
+    detail = " ".join(str(detail).split())
+    detail = re.sub(r"(?i)\bbearer\s+\S+", "Bearer [redacted]", detail)
+    detail = re.sub(
+        r"(?i)\b((?:api[_ -]?key|access[_ -]?token|authorization|password|secret)\s*[:=]\s*)[^\s,;]+",
+        r"\1[redacted]",
+        detail,
+    )
+    detail = re.sub(
+        r"(?i)\b(?:sk|rk|pk|sess|ghp|gho|github_pat|xox[baprs])[-_][A-Za-z0-9_-]{8,}\b",
+        "[redacted]",
+        detail,
+    )
+    label = type(error).__name__
+    if detail and detail != label:
+        detail = f"{label}: {detail}"
+    elif not detail:
+        detail = label
+    return detail[:500]

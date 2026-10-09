@@ -46,6 +46,7 @@ from aiogram.types import (
     User,
 )
 from aiogram.utils.token import TokenValidationError
+from openai import APIError
 from telethon.crypto import AuthKey
 from telethon.errors import AuthKeyError, FloodWaitError, RPCError
 from telethon.sessions import MemorySession, StringSession
@@ -374,6 +375,8 @@ class StreamIter:
 
     async def __aiter__(self):
         for c in self._chunks:
+            if isinstance(c, Exception):
+                raise c
             yield c
 
     async def close(self):
@@ -1662,6 +1665,42 @@ class RetryHelperTest(BotTestCase):
             exc.status_code = status
             self.assertFalse(core.is_transient_ai_error(exc), status)
 
+    def test_rate_limit_error_messages_are_transient(self):
+        error = APIError(
+            "Messages too frequent. Try again later.",
+            request=cast(Any, httpx.Request("POST", "https://example.com")),
+            body=None,
+        )
+        self.assertTrue(core.is_rate_limit_error(error))
+        self.assertTrue(core.is_transient_ai_error(error))
+        for message in (
+            "rate limit exceeded",
+            "too many requests",
+            "request throttled",
+        ):
+            with self.subTest(message=message):
+                self.assertTrue(core.is_rate_limit_error(RuntimeError(message)))
+
+    def test_call_with_retry_retries_rate_limit_message(self):
+        calls = {"n": 0}
+        error = APIError(
+            "Messages too frequent. Try again later.",
+            request=cast(Any, httpx.Request("POST", "https://example.com")),
+            body=None,
+        )
+
+        async def factory():
+            calls["n"] += 1
+            if calls["n"] == 1:
+                raise error
+            return "ok"
+
+        result = asyncio.run(
+            core.call_with_retry(factory, attempts=2, base_delay=0, max_delay=0)
+        )
+        self.assertEqual(result, "ok")
+        self.assertEqual(calls["n"], 2)
+
     def test_retry_delay_backoff_and_cap(self):
         self.assertEqual(core.retry_delay(0, base=1.0, cap=10.0), 1.0)
         self.assertEqual(core.retry_delay(1, base=1.0, cap=10.0), 2.0)
@@ -2446,6 +2485,83 @@ class StreamToolsTest(BotTestCase):
             )
         streams = fake_ai.chat.completions.streams
         self.assertTrue(all(s.closed >= 1 for s in streams))
+
+    def test_stream_retries_rate_limit_before_first_output(self):
+        error = APIError(
+            "Messages too frequent. Try again later.",
+            request=cast(Any, httpx.Request("POST", "https://example.com")),
+            body=None,
+        )
+        fake_ai = self.install_ai([[error], [make_chunk(make_delta(content="ok"))]])
+        deltas = []
+        with mock.patch.object(core, "retry_delay", lambda _attempt: 0):
+            answer = asyncio.run(
+                userbot.stream_with_tools(
+                    [{"role": "user", "content": "q"}],
+                    "m",
+                    self.CHAT_ID,
+                    lambda part: self.collect(deltas, part),
+                    lambda part: self.collect([], part),
+                )
+            )
+        self.assertEqual(answer, "ok")
+        self.assertEqual(deltas, ["ok"])
+        self.assertEqual(len(fake_ai.chat.completions.calls), 2)
+        self.assertTrue(
+            all(stream.closed for stream in fake_ai.chat.completions.streams)
+        )
+
+    def test_stream_does_not_retry_rate_limit_after_partial_output(self):
+        error = APIError(
+            "Messages too frequent. Try again later.",
+            request=cast(Any, httpx.Request("POST", "https://example.com")),
+            body=None,
+        )
+        fake_ai = self.install_ai([[make_chunk(make_delta(content="partial")), error]])
+        deltas = []
+        with (
+            mock.patch.object(core, "retry_delay", lambda _attempt: 0),
+            self.assertRaises(APIError),
+        ):
+            asyncio.run(
+                userbot.stream_with_tools(
+                    [{"role": "user", "content": "q"}],
+                    "m",
+                    self.CHAT_ID,
+                    lambda part: self.collect(deltas, part),
+                    lambda part: self.collect([], part),
+                )
+            )
+        self.assertEqual(deltas, ["partial"])
+        self.assertEqual(len(fake_ai.chat.completions.calls), 1)
+        self.assertTrue(fake_ai.chat.completions.streams[0].closed)
+
+    def test_stream_stops_retrying_after_attempt_limit(self):
+        error = APIError(
+            "Messages too frequent. Try again later.",
+            request=cast(Any, httpx.Request("POST", "https://example.com")),
+            body=None,
+        )
+        fake_ai = self.install_ai([[error], [error], [error], [error]])
+        with (
+            mock.patch.object(core, "AI_RETRY_ATTEMPTS", 3),
+            mock.patch.object(core, "retry_delay", lambda _attempt: 0),
+            self.assertRaises(APIError),
+        ):
+            asyncio.run(
+                userbot.stream_with_tools(
+                    [{"role": "user", "content": "q"}],
+                    "m",
+                    self.CHAT_ID,
+                    lambda part: self.collect([], part),
+                    lambda part: self.collect([], part),
+                )
+            )
+        self.assertEqual(len(fake_ai.chat.completions.calls), 3)
+        self.assertEqual(len(fake_ai.chat.completions.streams), 3)
+        self.assertTrue(
+            all(stream.closed for stream in fake_ai.chat.completions.streams)
+        )
 
     def test_chunk_without_choices_is_skipped(self):
         fake_ai = self.install_ai(
@@ -5044,12 +5160,124 @@ class CoreHelpersTest(BotTestCase):
 
     def test_final_text_keeps_placeholder_with_reasoning_only(self):
         state = {"reasoning_parts": ["рассуждение"], "tool_parts": []}
-        self.assertEqual(core._final_text(state, lambda: "…", "", None), "…")
+        self.assertEqual(
+            core._final_text(state, lambda: "…", "", None), core.EMPTY_ANSWER
+        )
         state = {"reasoning_parts": [], "tool_parts": []}
         self.assertEqual(
             core._final_text(state, lambda: "", "", RuntimeError("boom")),
             core.ERROR_NOTICE,
         )
+
+    def test_final_text_shows_provider_error_and_redacts_credentials(self):
+        error = APIError(
+            "Messages too frequent. Try again later. api_key=sk-testsecret1234567890",
+            request=cast(Any, httpx.Request("POST", "https://example.com")),
+            body=None,
+        )
+        state = {"reasoning_parts": [], "tool_parts": []}
+        text = core._final_text(
+            state,
+            lambda: "",
+            "",
+            error,
+            error_detail=core._format_error_for_user(error),
+        )
+        self.assertIn("Messages too frequent. Try again later.", text)
+        self.assertIn("APIError", text)
+        self.assertNotIn("sk-testsecret1234567890", text)
+
+    def test_stream_answer_replaces_placeholder_for_hidden_only_output(self):
+        store = _StoreStub()
+        edited = []
+        sent = []
+
+        async def edit_fn(chat_id, msg_id, text, logger=None):
+            edited.append(text)
+            return True
+
+        async def reply_fn(event, text):
+            sent.append(text)
+            return SimpleNamespace(id=920) if text == "…" else None
+
+        def render(prefix, reasoning, tool_parts, answer, show_reasoning, show_tools):
+            return tools_module.render_response(
+                prefix,
+                reasoning,
+                tool_parts,
+                answer,
+                show_reasoning,
+                show_tools,
+            )
+
+        async def stream_fn(
+            _messages, _model, _chat_id, _on_delta, on_reasoning, on_tool, **_kwargs
+        ):
+            await on_reasoning("скрытое рассуждение")
+            await on_tool("run_shell")
+            return ""
+
+        asyncio.run(
+            core.stream_answer(
+                store,
+                event=None,
+                chat_id=1,
+                is_self=False,
+                messages=[],
+                model="m",
+                prefix="model:\n\n",
+                self_edit_id=None,
+                render_fn=core.make_render(render, {1}, {1}, 1),
+                edit_fn=edit_fn,
+                reply_fn=reply_fn,
+                action=_NullAsyncContext(),
+                stream_fn=stream_fn,
+            )
+        )
+        self.assertEqual(sent, ["…"])
+        self.assertEqual(edited[-1], core.EMPTY_ANSWER)
+
+    def test_stream_answer_delivers_provider_error_detail(self):
+        store = _StoreStub()
+        edited = []
+        error = APIError(
+            "Messages too frequent. Try again later.",
+            request=cast(Any, httpx.Request("POST", "https://example.com")),
+            body=None,
+        )
+
+        async def edit_fn(chat_id, msg_id, text, logger=None):
+            edited.append(text)
+            return True
+
+        async def reply_fn(event, text):
+            return SimpleNamespace(id=921)
+
+        def render(prefix, reasoning, tool_parts, answer):
+            return answer
+
+        async def stream_fn(*_args, **_kwargs):
+            raise error
+
+        with self.assertRaises(APIError):
+            asyncio.run(
+                core.stream_answer(
+                    store,
+                    event=None,
+                    chat_id=1,
+                    is_self=False,
+                    messages=[],
+                    model="m",
+                    prefix="",
+                    self_edit_id=None,
+                    render_fn=render,
+                    edit_fn=edit_fn,
+                    reply_fn=reply_fn,
+                    action=_NullAsyncContext(),
+                    stream_fn=stream_fn,
+                )
+            )
+        self.assertIn("Messages too frequent. Try again later.", edited[-1])
 
 
 class ContractPromptTest(BotTestCase):
@@ -10868,6 +11096,7 @@ class HardeningTest(BotTestCase):
 
     def test_write_file_allows_path_outside_root(self):
         import tempfile as _tf
+
         target = Path(_tf.mkdtemp(prefix="danybot_out_")) / "hosts"
         self.addCleanup(shutil.rmtree, target.parent, True)
         out = _owner_tool("write_file", {"path": str(target), "content": "x"}, 1)
@@ -10911,6 +11140,7 @@ class HardeningTest(BotTestCase):
 
     def test_edit_file_allows_path_outside_root(self):
         import tempfile as _tf
+
         target = Path(_tf.mkdtemp(prefix="danybot_out_")) / "hosts"
         self.addCleanup(shutil.rmtree, target.parent, True)
         target.write_text("a", encoding="utf-8")
