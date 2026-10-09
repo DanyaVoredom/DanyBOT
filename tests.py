@@ -3211,6 +3211,62 @@ class ExtraToolsTest(BotTestCase):
             {"get_time"},
         )
 
+    def test_upload_files_is_owner_only(self):
+        out = asyncio.run(
+            userbot.execute_tool("upload_files", {"path": "x"}, self.CHAT_ID)
+        )
+        self.assertEqual(out, l10n.t("tool_owner_only", name="upload_files"))
+
+    def test_upload_files_registered_in_coder_tools(self):
+        for schema in (tools_module.FILE_TOOLS, tools_module.CODER_TOOLS):
+            self.assertIn("upload_files", tools_module.tool_names_of(schema))
+        self.assertIn("upload_files", tools_module.OWNER_ONLY_TOOLS)
+        self.assertIn("upload_files", tools_module._HANDLERS)
+
+    def test_upload_files_validates_input(self):
+        self.assertEqual(
+            self._owner_run("upload_files", {}), "Нужен путь: path или paths."
+        )
+        self.assertEqual(
+            self._owner_run("upload_files", {"path": "nope.txt"}),
+            f"Файл не найден: {tools_module.CODER_ROOT / 'nope.txt'}",
+        )
+
+    def test_upload_files_sends_single_and_many(self):
+        tmp = Path(tempfile.mkdtemp(prefix="danybot_upload_"))
+        self.addCleanup(shutil.rmtree, tmp, True)
+        (tmp / "a.txt").write_text("A", encoding="utf-8")
+        (tmp / "b.txt").write_text("B", encoding="utf-8")
+        saved_root = tools_module.CODER_ROOT
+        self.addCleanup(setattr, tools_module, "CODER_ROOT", saved_root)
+        tools_module.CODER_ROOT = tmp
+        sent = []
+
+        class _Sender:
+            async def send_file(self, chat, files, caption=None):
+                sent.append((chat, files, caption))
+
+        orig = userbot.client
+        userbot.client = _Sender()
+        self.addCleanup(setattr, userbot, "client", orig)
+        out = self._owner_run("upload_files", {"path": "a.txt", "caption": "c"})
+        self.assertIn("a.txt", out)
+        self.assertEqual(sent[-1][1], str(tmp / "a.txt"))
+        self.assertEqual(sent[-1][2], "c")
+        out = self._owner_run("upload_files", {"paths": ["a.txt", "b.txt"]})
+        self.assertIn("a.txt", out)
+        self.assertIn("b.txt", out)
+        self.assertEqual(sent[-1][1], [str(tmp / "a.txt"), str(tmp / "b.txt")])
+
+    def test_upload_files_no_client(self):
+        orig = userbot.client
+        userbot.client = None
+        self.addCleanup(setattr, userbot, "client", orig)
+        self.assertEqual(
+            _owner_tool("upload_files", {"path": "x"}, self.CHAT_ID),
+            "Нет активного клиента для отправки файлов.",
+        )
+
     def test_memory_and_skill_tools_work_through_threads(self):
         tmp = Path(tempfile.mkdtemp(prefix="danybot_tools_store_"))
         self.addCleanup(shutil.rmtree, tmp, True)
