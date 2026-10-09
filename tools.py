@@ -811,6 +811,8 @@ OWNER_ONLY_TOOLS = frozenset(
     }
 )
 
+OWNER_ONLY_TOOLS = OWNER_ONLY_TOOLS | {"upload_files"}
+
 PUBLIC_TOOLS: list[dict[str, Any]] = [
     item
     for item in [*FILE_TOOLS, *TOOLS]
