@@ -569,8 +569,6 @@ class HandleCommandsTest(unittest.TestCase):
         (".db model gpt-x", ("model", "gpt-x")),
         (".db model", ("model", None)),
         (".ai model", ("model", None)),
-        (".db coder on", ("coder", True)),
-        (".ai coder off", ("coder", False)),
         (".db reasoning on", ("reasoning", True)),
         (".db tools", ("tools_status", None)),
         (".ai prompt", ("prompt", None)),
@@ -587,6 +585,8 @@ class HandleCommandsTest(unittest.TestCase):
         ".db unknowncmd",
         ".dbmodel",
         ".unknown clear",
+        ".db coder on",
+        ".ai coder off",
     )
 
     def test_commands_parsed(self):
@@ -5135,10 +5135,14 @@ class ContractPromptTest(BotTestCase):
                 )
                 self.assertNotIn(contract, report)
                 self.assertIn(l10n.t("contract_on"), report)
+                plain = userbot.system_prompt_report(self.CHAT_ID, mode=mode)
+                self.assertNotIn(l10n.t("contract_label"), plain)
 
     def test_system_prompt_report_shape(self):
-        report = userbot.system_prompt_report(self.CHAT_ID, mode="bot")
-        self.assertIn(f"{l10n.t('mode_label')}: {l10n.t('prompt_mode_bot')}", report)
+        report = userbot.system_prompt_report(
+            self.CHAT_ID, mode="coder", with_contract=True
+        )
+        self.assertIn(f"{l10n.t('mode_label')}: {l10n.t('prompt_mode_coder')}", report)
         self.assertIn(f"{l10n.t('contract_label')}: {l10n.t('contract_on')}", report)
         self.assertIn("capabilities.md (ok)", report)
         self.assertIn("contract.md (ok)", report)
@@ -5146,7 +5150,9 @@ class ContractPromptTest(BotTestCase):
 
     def test_system_prompt_report_marks_missing_files(self):
         (userbot.CONTRACT_DIR / "contract.md").unlink()
-        report = userbot.system_prompt_report(self.CHAT_ID, mode="bot")
+        report = userbot.system_prompt_report(
+            self.CHAT_ID, mode="coder", with_contract=True
+        )
         self.assertIn("contract.md (нет)", report)
         self.assertIn(f"{l10n.t('contract_label')}: {l10n.t('contract_on')}", report)
 
@@ -7485,9 +7491,9 @@ class CoderModeTest(BotTestCase):
         (tmp / "DanyBOT").mkdir(parents=True, exist_ok=True)
 
     def test_aliases_parse(self):
-        self.assertEqual(userbot.handle_commands(".db coder on"), ("coder", True))
-        self.assertEqual(userbot.handle_commands(".ai coder off"), ("coder", False))
-        self.assertEqual(userbot.handle_commands(".db coder"), ("coder_status", None))
+        self.assertIsNone(userbot.handle_commands(".db coder on"))
+        self.assertIsNone(userbot.handle_commands(".ai coder off"))
+        self.assertIsNone(userbot.handle_commands(".db coder"))
         self.assertEqual(bot.handle_bot_commands("/coder off"), ("coder", False))
         self.assertEqual(bot.handle_bot_commands("/coder"), ("coder_status", None))
 
@@ -9736,17 +9742,6 @@ class UserbotHandlerTest(BotTestCase):
         event = self._event(".db привет", msg_id=17)
         self._run(event)
         self.assertIn("Ошибка", event.sent[0])
-
-    def test_coder_command_points_to_bot(self):
-        event = self._event(".db coder on", msg_id=18)
-        self._run(event)
-        self.assertIn("боте", event.sent[0])
-        self.assertEqual(self.stream_calls, [])
-
-    def test_coder_status_points_to_bot(self):
-        event = self._event(".db coder", msg_id=19)
-        self._run(event)
-        self.assertIn("боте", event.sent[0])
 
     def test_prompt_command_is_owner_only(self):
         event = self._event(".db prompt", msg_id=20, sender_id=9)
@@ -12107,8 +12102,8 @@ class LanguageFlowTest(BotHandlerTest):
     def test_agent_alias_parses(self):
         self.assertEqual(core.handle_bot_commands("/agent on"), ("coder", True))
         self.assertEqual(core.handle_bot_commands("/agent off"), ("coder", False))
-        self.assertEqual(userbot.handle_commands(".db agent on"), ("coder", True))
-        self.assertEqual(userbot.handle_commands(".ai agent"), ("coder_status", None))
+        self.assertIsNone(userbot.handle_commands(".db agent on"))
+        self.assertIsNone(userbot.handle_commands(".ai agent"))
         self.assertEqual(core.handle_bot_commands("/lang"), ("lang", None))
         self.assertEqual(core.handle_bot_commands("/language ru"), ("lang", "ru"))
 

@@ -307,7 +307,6 @@ SUB_ALIASES = {
     "model": ("model",),
     "models": ("models",),
     "help": ("help", "?"),
-    "coder": ("coder", "agent"),
     "reasoning": ("reasoning",),
     "tools": ("tools",),
     "prompt": ("prompt",),
@@ -348,7 +347,7 @@ def handle_commands(text) -> tuple[str, Any] | None:
     cmd = _SUB_LOOKUP.get(sub)
     if cmd is None:
         return None
-    if cmd in ("coder", "reasoning", "tools"):
+    if cmd in ("reasoning", "tools"):
         return _bool_command(cmd, arg)
     if cmd == "model":
         return ("model", arg or None)

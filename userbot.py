@@ -443,35 +443,36 @@ def settings_report(chat_id):
     tools_state = (
         l10n.t("state_hidden") if chat_id in tools_hidden else l10n.t("state_visible")
     )
-    contract = load_contract()
-    task_state = core.task_state_label(TASKS.get(chat_id))
     return (
         f"{l10n.t('settings_title')}\n"
         f"{l10n.t('model_label')}: {current}\n"
         f"{l10n.t('reasoning_label')}: {reasoning_state}\n"
         f"{l10n.t('tools_label')}: {tools_state}\n"
-        f"{l10n.t('context_label')}: {ctx_len}/{limit}\n"
-        f"{l10n.t('task_label')}: {task_state}\n"
-        f"{l10n.t('contract_label')}: {l10n.t('contract_on') if contract else l10n.t('contract_off')} "
-        f"({len(contract)} {l10n.t('chars_word')})"
+        f"{l10n.t('context_label')}: {ctx_len}/{limit}"
     )
 
 
 def system_prompt_report(chat_id, mode="userbot", limit=3000, with_contract=False):
     text = system_for(chat_id, mode=mode, with_contract=with_contract)
-    contract = load_contract()
-    files = ", ".join(_contract_status(name) for name in CONTRACT_FILES)
     mode_label = (
         l10n.t("prompt_mode_" + mode) if mode in ("bot", "coder", "userbot") else mode
     )
-    return (
-        f"{l10n.t('mode_label')}: {mode_label}\n"
-        f"{l10n.t('length_label')}: {len(text)} {l10n.t('chars_word')}\n"
-        f"{l10n.t('contract_label')}: "
-        f"{l10n.t('contract_on') if contract else l10n.t('contract_off')} "
-        f"({len(contract)} {l10n.t('chars_word')})\n"
-        f"{l10n.t('source_label')}: {CONTRACT_CACHE_DIR} | {CONTRACT_DIR} - {files}"
-    )
+    lines = [
+        f"{l10n.t('mode_label')}: {mode_label}",
+        f"{l10n.t('length_label')}: {len(text)} {l10n.t('chars_word')}",
+    ]
+    if with_contract:
+        contract = load_contract()
+        files = ", ".join(_contract_status(name) for name in CONTRACT_FILES)
+        lines.append(
+            f"{l10n.t('contract_label')}: "
+            f"{l10n.t('contract_on') if contract else l10n.t('contract_off')} "
+            f"({len(contract)} {l10n.t('chars_word')})"
+        )
+        lines.append(
+            f"{l10n.t('source_label')}: {CONTRACT_CACHE_DIR} | {CONTRACT_DIR} - {files}"
+        )
+    return "\n".join(lines)
 
 
 TOOLS = tools_module.TOOLS
@@ -944,7 +945,6 @@ def get_help_text() -> str:
             l10n.t("trigger_model_show"),
             l10n.t("trigger_lang_cmd"),
             l10n.t("trigger_clear_cmd"),
-            l10n.t("trigger_coder_cmd"),
             l10n.t("trigger_reasoning_cmd"),
             l10n.t("trigger_tools_cmd"),
             l10n.t("trigger_prompt_cmd"),
@@ -991,8 +991,11 @@ async def refresh_models():
     try:
         models = await core.call_with_retry(_call)
         data = getattr(models, "data", None) or ()
-        ids = [getattr(m, "id", None) for m in data]
-        ids = [i for i in ids if isinstance(i, str) and i]
+        ids = []
+        for m in data:
+            mid = getattr(m, "id", None)
+            if isinstance(mid, str) and mid.strip():
+                ids.append(mid.strip())
         if ids:
             MODELS = ids
             logger.info("Загружено %d моделей из DanyAPI", len(ids))
@@ -1045,10 +1048,6 @@ async def _handler_impl(event: Any):
         command = handle_commands(text)
     except (KeyError, IndexError, TypeError, AttributeError, ValueError):
         command = None
-
-    if command and command[0] in ("coder", "coder_status"):
-        await safe_reply(event, l10n.t("coder_in_bot"))
-        return
 
     if command and command[0] == "lang":
         arg = command[1] if len(command) > 1 else None
