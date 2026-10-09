@@ -9783,6 +9783,34 @@ class UserbotHandlerTest(BotTestCase):
         self._run(show)
         self.assertIn("показаны", show.sent[0])
 
+    def test_reasoning_api_toggle_and_effort(self):
+        on = self._event(".db think on", msg_id=30, sender_id=self.OWNER)
+        self._run(on)
+        self.assertIn(self.DM, userbot.reasoning_on)
+        status = self._event(".db think", msg_id=31, sender_id=self.OWNER)
+        self._run(status)
+        self.assertIn("вкл", status.sent[0])
+        effort = self._event(".db effort high", msg_id=32, sender_id=self.OWNER)
+        self._run(effort)
+        self.assertEqual(userbot.reasoning_efforts.get(self.DM), "high")
+        self.assertEqual(userbot.reasoning_effort_for(self.DM), "high")
+        off = self._event(".db think off", msg_id=33, sender_id=self.OWNER)
+        self._run(off)
+        self.assertNotIn(self.DM, userbot.reasoning_on)
+        self.assertIsNone(userbot.reasoning_effort_for(self.DM))
+
+    def test_effort_invalid_value(self):
+        event = self._event(".db effort bogus", msg_id=34, sender_id=self.OWNER)
+        self._run(event)
+        self.assertNotIn(self.DM, userbot.reasoning_efforts)
+        self.assertIn("Доступно", event.sent[0])
+
+    def test_reasoning_api_and_effort_owner_only(self):
+        event = self._event(".db think on", msg_id=35, sender_id=9)
+        self._run(event)
+        self.assertNotIn(self.DM, userbot.reasoning_on)
+        self.assertIn("владельцу", event.sent[0])
+
     def test_model_command_sets_and_shows(self):
         saved_models = userbot.MODELS
         self.addCleanup(setattr, userbot, "MODELS", saved_models)

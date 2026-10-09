@@ -308,6 +308,8 @@ SUB_ALIASES = {
     "models": ("models",),
     "help": ("help", "?"),
     "reasoning": ("reasoning",),
+    "reasoning_api": ("reasoning_api", "think"),
+    "effort": ("effort", "reasoning_effort"),
     "tools": ("tools",),
     "prompt": ("prompt",),
     "settings": ("settings",),
@@ -347,12 +349,14 @@ def handle_commands(text) -> tuple[str, Any] | None:
     cmd = _SUB_LOOKUP.get(sub)
     if cmd is None:
         return None
-    if cmd in ("reasoning", "tools"):
+    if cmd in ("reasoning", "reasoning_api", "tools"):
         return _bool_command(cmd, arg)
     if cmd == "model":
         return ("model", arg or None)
     if cmd == "lang":
         return ("lang", arg or None)
+    if cmd == "effort":
+        return ("effort", arg or None)
     return (cmd, None)
 
 

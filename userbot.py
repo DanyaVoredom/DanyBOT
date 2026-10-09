@@ -443,10 +443,18 @@ def settings_report(chat_id):
     tools_state = (
         l10n.t("state_hidden") if chat_id in tools_hidden else l10n.t("state_visible")
     )
+    api_state = l10n.t("state_on") if chat_id in reasoning_on else l10n.t("state_off")
+    effort = (
+        reasoning_efforts.get(chat_id, DEFAULT_REASONING_EFFORT)
+        if chat_id in reasoning_on
+        else l10n.t("state_off")
+    )
     return (
         f"{l10n.t('settings_title')}\n"
         f"{l10n.t('model_label')}: {current}\n"
         f"{l10n.t('reasoning_label')}: {reasoning_state}\n"
+        f"{l10n.t('reasoning_api_label')}: {api_state}\n"
+        f"{l10n.t('effort_label')}: {effort}\n"
         f"{l10n.t('tools_label')}: {tools_state}\n"
         f"{l10n.t('context_label')}: {ctx_len}/{limit}"
     )
@@ -946,6 +954,8 @@ def get_help_text() -> str:
             l10n.t("trigger_lang_cmd"),
             l10n.t("trigger_clear_cmd"),
             l10n.t("trigger_reasoning_cmd"),
+            l10n.t("trigger_reasoning_api_cmd"),
+            l10n.t("trigger_effort_cmd"),
             l10n.t("trigger_tools_cmd"),
             l10n.t("trigger_prompt_cmd"),
             l10n.t("trigger_settings_cmd"),
@@ -1090,6 +1100,46 @@ async def _handler_impl(event: Any):
         if changed:
             save_state()
         await safe_reply(event, text_out)
+        return
+
+    if command and command[0] in ("reasoning_api", "reasoning_api_status"):
+        if sender_id not in OWNER_IDS:
+            await safe_reply(event, l10n.t("toggle_owner_only"))
+            return
+        if command[0].endswith("_status"):
+            state = (
+                l10n.t("state_on") if chat_id in reasoning_on else l10n.t("state_off")
+            )
+            await safe_reply(event, f"{l10n.t('reasoning_api_label')}: {state}")
+            return
+        if command[1]:
+            reasoning_on.add(chat_id)
+        else:
+            reasoning_on.discard(chat_id)
+        save_state()
+        state = l10n.t("state_on") if chat_id in reasoning_on else l10n.t("state_off")
+        await safe_reply(event, f"{l10n.t('reasoning_api_label')}: {state}")
+        return
+
+    if command and command[0] == "effort":
+        if sender_id not in OWNER_IDS:
+            await safe_reply(event, l10n.t("toggle_owner_only"))
+            return
+        arg = command[1]
+        if not arg:
+            current_effort = reasoning_efforts.get(chat_id, DEFAULT_REASONING_EFFORT)
+            await safe_reply(event, f"{l10n.t('effort_label')}: {current_effort}")
+            return
+        value = arg.strip().lower()
+        if value not in REASONING_EFFORTS:
+            await safe_reply(
+                event,
+                l10n.t("effort_invalid", values=", ".join(REASONING_EFFORTS)),
+            )
+            return
+        reasoning_efforts[chat_id] = value
+        save_state()
+        await safe_reply(event, l10n.t("effort_set", effort=value))
         return
 
     if command:
