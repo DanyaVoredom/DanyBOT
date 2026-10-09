@@ -21,3 +21,4 @@ subagent_cache.json
 collected.xml
 AGENTS.md
 data/
+cache/

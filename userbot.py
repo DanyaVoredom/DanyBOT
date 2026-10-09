@@ -10,6 +10,7 @@ from collections import deque
 from pathlib import Path
 from typing import Any, cast
 
+import httpx
 from dotenv import load_dotenv
 from openai import AsyncOpenAI, OpenAIError
 from telethon import TelegramClient, events
@@ -203,6 +204,8 @@ model_overrides: dict[int, str] = {}
 coder_chats: set[int] = set()
 reasoning_hidden: set[int] = set()
 tools_hidden: set[int] = set()
+reasoning_on: set[int] = set()
+reasoning_efforts: dict[int, str] = {}
 
 chat_history: dict[int, deque] = {}
 ctx_lock = asyncio.Lock()
@@ -291,8 +294,14 @@ def model_for(chat_id):
 
 
 CONTRACT_ENABLED = _env_bool("CONTRACT_ENABLED", True)
-CONTRACT_FILES = ("capabilities.server.md", "contract.md")
-CONTRACT_ALIASES = {"capabilities.server.md": ("capabilities.md",)}
+CONTRACT_FILES = ("capabilities.md", "contract.md")
+CONTRACT_URL = _env_str(
+    "CONTRACT_URL",
+    "https://raw.githubusercontent.com/FANATFANATA/cdn/refs/heads/main",
+).rstrip("/")
+CONTRACT_CACHE_DIR = Path(
+    _env_str("CONTRACT_CACHE_DIR", str(Path(__file__).parent / "cache"))
+)
 CONTRACT_DIR_CANDIDATES = (
     Path("/root/cdn"),
     Path(__file__).resolve().parent.parent / "cdn",
@@ -316,14 +325,46 @@ CONTRACT_DIR = _resolve_contract_dir()
 
 
 def _contract_file(name):
-    path = CONTRACT_DIR / name
-    if path.is_file():
-        return path
-    for alias in CONTRACT_ALIASES.get(name, ()):
-        alias_path = CONTRACT_DIR / alias
-        if alias_path.is_file():
-            return alias_path
+    for directory in (CONTRACT_CACHE_DIR, CONTRACT_DIR):
+        path = directory / name
+        if path.is_file():
+            return path
     return None
+
+
+async def refresh_contract():
+    if not CONTRACT_ENABLED:
+        return {}
+    result: dict[str, bool] = {}
+    try:
+        CONTRACT_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        logger.warning("Не удалось создать кеш контракта: %r", exc)
+        return result
+    try:
+        client = httpx.AsyncClient(timeout=30, follow_redirects=True)
+        async with client:
+            for name in CONTRACT_FILES:
+                url = f"{CONTRACT_URL}/{name}"
+                try:
+                    resp = await client.get(url)
+                    resp.raise_for_status()
+                    text = resp.text
+                except (httpx.HTTPError, OSError, ValueError) as exc:
+                    logger.warning("Не удалось скачать %s: %r", name, exc)
+                    result[name] = False
+                    continue
+                if not text.strip():
+                    logger.warning("Пустой контракт %s", name)
+                    result[name] = False
+                    continue
+                result[name] = bool(
+                    core._write_text_atomic(CONTRACT_CACHE_DIR / name, text)
+                )
+    except (httpx.HTTPError, OSError, ValueError) as exc:
+        logger.warning("Контракт недоступен: %r", exc)
+    _contract_cache["key"] = None
+    return result
 
 
 def _contract_status(name):
@@ -420,16 +461,17 @@ def system_prompt_report(chat_id, mode="userbot", limit=3000, with_contract=Fals
     text = system_for(chat_id, mode=mode, with_contract=with_contract)
     contract = load_contract()
     files = ", ".join(_contract_status(name) for name in CONTRACT_FILES)
-    head = (
-        f"{l10n.t('mode_label')}: {l10n.t('prompt_mode_' + mode) if mode in ('bot', 'coder', 'userbot') else mode}\n"
+    mode_label = (
+        l10n.t("prompt_mode_" + mode) if mode in ("bot", "coder", "userbot") else mode
+    )
+    return (
+        f"{l10n.t('mode_label')}: {mode_label}\n"
         f"{l10n.t('length_label')}: {len(text)} {l10n.t('chars_word')}\n"
         f"{l10n.t('contract_label')}: "
-        f"{l10n.t('contract_on') if contract else l10n.t('contract_off')} ({len(contract)} {l10n.t('chars_word')})\n"
-        f"{l10n.t('source_label')}: {CONTRACT_DIR} - {files}\n"
+        f"{l10n.t('contract_on') if contract else l10n.t('contract_off')} "
+        f"({len(contract)} {l10n.t('chars_word')})\n"
+        f"{l10n.t('source_label')}: {CONTRACT_CACHE_DIR} | {CONTRACT_DIR} - {files}"
     )
-    if len(text) <= limit:
-        return f"{head}\n{text}"
-    return f"{head}\n{text[:limit]}\n... ({l10n.t('truncated_label')})"
 
 
 TOOLS = tools_module.TOOLS
@@ -618,6 +660,24 @@ def _merge_tool_name(current: str, incoming: str, allowed) -> str:
 
 
 PROMPT_CACHE_ENABLED = _env_bool("PROMPT_CACHE_ENABLED", True)
+REASONING_EFFORTS = ("low", "medium", "high", "max")
+DEFAULT_REASONING_EFFORT = _env_str("DEFAULT_REASONING_EFFORT", "medium").lower()
+if DEFAULT_REASONING_EFFORT not in REASONING_EFFORTS:
+    DEFAULT_REASONING_EFFORT = "medium"
+
+
+def next_reasoning_effort(current: str) -> str:
+    try:
+        index = REASONING_EFFORTS.index(current)
+    except ValueError:
+        return REASONING_EFFORTS[0]
+    return REASONING_EFFORTS[(index + 1) % len(REASONING_EFFORTS)]
+
+
+def reasoning_effort_for(chat_id):
+    if chat_id not in reasoning_on:
+        return None
+    return reasoning_efforts.get(chat_id, DEFAULT_REASONING_EFFORT)
 
 
 async def stream_with_tools(
@@ -634,6 +694,7 @@ async def stream_with_tools(
     unrestricted=False,
     stats=None,
     on_progress=None,
+    reasoning_effort=None,
 ):
     working: list[dict[str, Any]] = [dict(m) for m in messages]
     rounds = 0
@@ -654,7 +715,9 @@ async def stream_with_tools(
 
         cache_key_val = l10n.cache_key(working, model) if PROMPT_CACHE_ENABLED else None
 
-        async def _open_stream(messages=working, _ck=cache_key_val):
+        async def _open_stream(
+            messages=working, _ck=cache_key_val, _effort=reasoning_effort
+        ):
             kwargs: dict[str, Any] = {
                 "model": model,
                 "messages": cast(Any, messages),
@@ -665,6 +728,8 @@ async def stream_with_tools(
             }
             if PROMPT_CACHE_ENABLED and _ck:
                 kwargs["prompt_cache_key"] = _ck
+            if _effort:
+                kwargs["reasoning_effort"] = _effort
             return await asyncio.wait_for(
                 ai.chat.completions.create(**kwargs),
                 timeout=REQUEST_TIMEOUT,
@@ -1043,7 +1108,6 @@ async def _handler_impl(event: Any):
             DANYAPI_MODEL,
             MODELS,
             get_help_text(),
-            task_text=TASKS.report(chat_id),
         )
         if resp is not None:
             text_out, save_s, save_h = resp
@@ -1162,6 +1226,7 @@ async def _handler_impl(event: Any):
                 stats=_bot_stats,
                 delivery=delivery,
                 progress_fn=on_progress,
+                reasoning_effort=reasoning_effort_for(chat_id),
             )
         except asyncio.CancelledError:
             TASKS.finish(

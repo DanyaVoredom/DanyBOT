@@ -131,7 +131,7 @@ def _bool_command(name, arg):
 
 VISIBILITY_COMMANDS = ("reasoning", "reasoning_status", "tools", "tools_status")
 
-OWNER_COMMANDS = ("clear", "model", "models", "task")
+OWNER_COMMANDS = ("clear", "model", "models")
 
 VISIBILITY_LABELS = {
     "reasoning": "vis_reasoning",
@@ -312,7 +312,6 @@ SUB_ALIASES = {
     "tools": ("tools",),
     "prompt": ("prompt",),
     "settings": ("settings",),
-    "task": ("task",),
     "lang": ("lang", "language"),
 }
 
@@ -368,7 +367,6 @@ BOT_COMMANDS = {
     "reasoning": ("reasoning",),
     "tools": ("tools",),
     "prompt": ("prompt",),
-    "task": ("task",),
     "lang": ("lang", "language"),
 }
 
@@ -461,6 +459,8 @@ def parse_state_data(data):
         "coder_chats": _int_set(data.get("coder_chats", [])),
         "reasoning_hidden": _int_set(data.get("reasoning_hidden", [])),
         "tools_hidden": _int_set(data.get("tools_hidden", [])),
+        "reasoning_on": _int_set(data.get("reasoning_on", [])),
+        "reasoning_efforts": _int_map(data.get("reasoning_efforts", {})),
         "tasks": data.get("tasks", {}),
     }
     return state
@@ -544,6 +544,10 @@ def _state_payload(state) -> str:
         "coder_chats": sorted(state.get("coder_chats", [])),
         "reasoning_hidden": sorted(state.get("reasoning_hidden", [])),
         "tools_hidden": sorted(state.get("tools_hidden", [])),
+        "reasoning_on": sorted(state.get("reasoning_on", [])),
+        "reasoning_efforts": {
+            str(k): v for k, v in state.get("reasoning_efforts", {}).items()
+        },
     }
     if state.get("tasks"):
         data["tasks"] = state["tasks"]
@@ -614,6 +618,8 @@ _MODE_KEYS = (
     "coder_chats",
     "reasoning_hidden",
     "tools_hidden",
+    "reasoning_on",
+    "reasoning_efforts",
     "chat_history",
     "ctx_lock",
     "recent_reply_ids",
@@ -750,6 +756,8 @@ def load_state_into(store, scope, logger=None, journal=None):
     store.coder_chats = state["coder_chats"]
     store.reasoning_hidden = state["reasoning_hidden"]
     store.tools_hidden = state["tools_hidden"]
+    store.reasoning_on = state["reasoning_on"]
+    store.reasoning_efforts = state["reasoning_efforts"]
     if journal is not None:
         journal.restore(state.get("tasks"))
 
@@ -760,6 +768,8 @@ def save_state_from(store, scope, logger, journal=None) -> bool:
         "coder_chats": store.coder_chats,
         "reasoning_hidden": store.reasoning_hidden,
         "tools_hidden": store.tools_hidden,
+        "reasoning_on": store.reasoning_on,
+        "reasoning_efforts": store.reasoning_efforts,
     }
     if journal is not None:
         payload["tasks"] = journal.snapshot()
@@ -1013,7 +1023,6 @@ def handle_command_state(
     default_model,
     models_list,
     help_text,
-    task_text="",
 ) -> tuple[str, bool, bool] | None:
     cmd = command[0]
     if cmd == "clear":
@@ -1035,8 +1044,6 @@ def handle_command_state(
         return (models_text(current, models_list), False, False)
     if cmd == "help":
         return (help_text, False, False)
-    if cmd == "task":
-        return (task_text or l10n.t("no_tasks"), False, False)
     return None
 
 
@@ -1496,6 +1503,7 @@ async def stream_answer(
     stats=None,
     delivery=None,
     progress_fn=None,
+    reasoning_effort=None,
 ):
     import userbot as userbot_module
 
@@ -1549,6 +1557,7 @@ async def stream_answer(
                     unrestricted=unrestricted,
                     stats=stats,
                     on_progress=progress_fn,
+                    reasoning_effort=reasoning_effort,
                 )
         except caught as exc:
             error = exc

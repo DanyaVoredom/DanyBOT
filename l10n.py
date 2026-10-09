@@ -128,10 +128,8 @@ _T = {
         "/help /start - help\n"
         "/clear - clear context\n"
         "/settings - settings\n"
-        "/task - last task log\n"
         "/lang - change language\n\n"
-        "Model, reasoning, tools, agent mode and system\n"
-        "prompt - in /settings menu.\n\n"
+        "Model, reasoning, tools, agent mode and system prompt are in /settings.\n\n"
         "Also works: @mention, reply to bot."
     ),
     "cmd_help": "Help",
@@ -155,7 +153,9 @@ _T = {
     "state_on": "on",
     "state_off": "off",
     "btn_model": "Model: {model}",
-    "btn_reasoning": "Reasoning: {state}",
+    "btn_reasoning": "Reasoning display: {state}",
+    "btn_reasoning_api": "Reasoning: {state}",
+    "btn_effort": "Reasoning effort: {effort}",
     "btn_tools": "Tools: {state}",
     "btn_coder": "Autonomous AI agent: {state}",
     "btn_clear_context": "Clear context",
@@ -280,10 +280,8 @@ _RU = {
         "/help /start - справка\n"
         "/clear - очистить контекст\n"
         "/settings - настройки\n"
-        "/task - журнал последней задачи\n"
         "/lang - сменить язык\n\n"
-        "Модель, рассуждения, инструменты, автономный агент и системный\n"
-        "промпт - в меню /settings.\n\n"
+        "Модель, рассуждения, инструменты, автономный агент и системный промпт - в меню /settings.\n\n"
         "Также работает: @упоминание, реплай боту."
     ),
     "cmd_help": "Справка",
@@ -307,7 +305,9 @@ _RU = {
     "state_on": "вкл",
     "state_off": "выкл",
     "btn_model": "Модель: {model}",
-    "btn_reasoning": "Рассуждения: {state}",
+    "btn_reasoning": "Показ рассуждений: {state}",
+    "btn_reasoning_api": "Ризонинг: {state}",
+    "btn_effort": "Усилие рассуждений: {effort}",
     "btn_tools": "Инструменты: {state}",
     "btn_coder": "Автономный ИИ агент: {state}",
     "btn_clear_context": "Очистить контекст",
@@ -432,9 +432,8 @@ _UK = {
         "/help /start - довідка\n"
         "/clear - очистити контекст\n"
         "/settings - налаштування\n"
-        "/task - журнал останнього завдання\n\n"
-        "Модель, міркування, інструменти, автономний агент та системний\n"
-        "промпт - у меню /settings.\n\n"
+        "/lang - змінити мову\n\n"
+        "Модель, міркування, інструменти, автономний агент та системний промпт - у меню /settings.\n\n"
         "Також працює: @згадка, відповідь боту."
     ),
     "cmd_help": "Довідка",
@@ -565,9 +564,8 @@ _ES = {
         "/help /start - ayuda\n"
         "/clear - limpiar contexto\n"
         "/settings - ajustes\n"
-        "/task - registro de ultima tarea\n\n"
-        "Modelo, razonamiento, herramientas, modo agente y\n"
-        "prompt del sistema - en menu /settings.\n\n"
+        "/lang - cambiar idioma\n\n"
+        "Modelo, razonamiento, herramientas, modo agente y prompt del sistema - en menu /settings.\n\n"
         "Tambien funciona: @mencion, responder al bot."
     ),
     "cmd_help": "Ayuda",
@@ -698,9 +696,8 @@ _DE = {
         "/help /start - Hilfe\n"
         "/clear - Kontext loeschen\n"
         "/settings - Einstellungen\n"
-        "/task - Protokoll der letzten Aufgabe\n\n"
-        "Modell, Reasoning, Tools, Agenten-Modus und\n"
-        "System-Prompt - im /settings Menue.\n\n"
+        "/lang - Sprache aendern\n\n"
+        "Modell, Reasoning, Tools, Agenten-Modus und System-Prompt - im /settings Menue.\n\n"
         "Funktioniert auch: @Erwaehnung, auf Bot antworten."
     ),
     "cmd_help": "Hilfe",
@@ -831,9 +828,8 @@ _FR = {
         "/help /start - aide\n"
         "/clear - effacer le contexte\n"
         "/settings - parametres\n"
-        "/task - journal derniere tache\n\n"
-        "Modele, raisonnement, outils, mode agent et\n"
-        "prompt systeme - dans le menu /settings.\n\n"
+        "/lang - changer la langue\n\n"
+        "Modele, raisonnement, outils, mode agent et prompt systeme - dans le menu /settings.\n\n"
         "Fonctionne aussi: @mention, repondre au bot."
     ),
     "cmd_help": "Aide",
@@ -964,9 +960,8 @@ _IT = {
         "/help /start - aiuto\n"
         "/clear - cancella contesto\n"
         "/settings - impostazioni\n"
-        "/task - registro ultima attivita\n\n"
-        "Modello, ragionamento, strumenti, modalita agente e\n"
-        "prompt di sistema - nel menu /settings.\n\n"
+        "/lang - cambia lingua\n\n"
+        "Modello, ragionamento, strumenti, modalita agente e prompt di sistema - nel menu /settings.\n\n"
         "Funziona anche: @menzione, rispondi al bot."
     ),
     "cmd_help": "Aiuto",
@@ -1097,9 +1092,8 @@ _PT = {
         "/help /start - ajuda\n"
         "/clear - limpar contexto\n"
         "/settings - configuracoes\n"
-        "/task - registro ultima tarefa\n\n"
-        "Modelo, raciocinio, ferramentas, modo agente e\n"
-        "prompt do sistema - no menu /settings.\n\n"
+        "/lang - mudar idioma\n\n"
+        "Modelo, raciocinio, ferramentas, modo agente e prompt do sistema - no menu /settings.\n\n"
         "Tambem funciona: @mencao, responder ao bot."
     ),
     "cmd_help": "Ajuda",
@@ -1230,9 +1224,8 @@ _PL = {
         "/help /start - pomoc\n"
         "/clear - wyczysc kontekst\n"
         "/settings - ustawienia\n"
-        "/task - dziennik ostatniego zadania\n\n"
-        "Model, rozumowanie, narzedzia, tryb agent i\n"
-        "prompt systemu - w menu /settings.\n\n"
+        "/lang - zmien jezyk\n\n"
+        "Model, rozumowanie, narzedzia, tryb agent i prompt systemu - w menu /settings.\n\n"
         "Dziala tez: @wzmianka, odpowiedz botowi."
     ),
     "cmd_help": "Pomoc",
@@ -1363,9 +1356,8 @@ _TR = {
         "/help /start - yardim\n"
         "/clear - baglami temizle\n"
         "/settings - ayarlar\n"
-        "/task - son gorev gunlugu\n\n"
-        "Model, akil yurutme, araclar, agent modu ve\n"
-        "sistem promptu - /settings menusunde.\n\n"
+        "/lang - dil degistir\n\n"
+        "Model, akil yurutme, araclar, agent modu ve sistem promptu - /settings menusunde.\n\n"
         "Ayrica calisir: @bahset, bota yanitla."
     ),
     "cmd_help": "Yardim",

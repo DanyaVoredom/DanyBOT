@@ -58,6 +58,8 @@ model_overrides: dict[int, str] = {}
 coder_chats: set[int] = set()
 reasoning_hidden: set[int] = set()
 tools_hidden: set[int] = set()
+reasoning_on: set[int] = set()
+reasoning_efforts: dict[int, str] = {}
 business_connections: dict[str, int] = {}
 
 INLINE_MAX_LEN = userbot.INLINE_MAX_LEN
@@ -127,7 +129,6 @@ def _menu_commands(lang: str | None = None) -> list[BotCommand]:
         BotCommand(command="help", description=l10n.t("cmd_help", lang)),
         BotCommand(command="clear", description=l10n.t("cmd_clear", lang)),
         BotCommand(command="settings", description=l10n.t("cmd_settings", lang)),
-        BotCommand(command="task", description=l10n.t("cmd_task", lang)),
         BotCommand(command="lang", description=l10n.t("cmd_lang", lang)),
     ]
 
@@ -653,6 +654,7 @@ async def _handler_impl(event: Any):
             else:
                 coder_chats.discard(chat_id)
         save_state()
+        await userbot.refresh_contract()
         if command[1]:
             names = ", ".join(t["function"]["name"] for t in tools_module.CODER_TOOLS)
             await safe_reply(
@@ -687,7 +689,8 @@ async def _handler_impl(event: Any):
             return
         try:
             await event.reply(
-                _settings_text(chat_id, is_private), buttons=_settings_rows(chat_id)
+                _settings_text(chat_id, is_private),
+                buttons=_settings_rows(chat_id, is_private),
             )
         except (RPCError, OSError, ValueError, TypeError):
             logger.exception("Бот: не удалось отправить меню настроек")
@@ -720,7 +723,6 @@ async def _handler_impl(event: Any):
             userbot.DANYAPI_MODEL,
             userbot.MODELS,
             l10n.t("help_text"),
-            task_text=TASKS.report(chat_id),
         )
         if resp is not None:
             text_out, save_s, save_h = resp
@@ -728,6 +730,8 @@ async def _handler_impl(event: Any):
                 save_state()
             if save_h:
                 save_history()
+                if is_coder(chat_id):
+                    await userbot.refresh_contract()
             await safe_reply(event, text_out)
             return
 
@@ -868,6 +872,7 @@ async def _handler_impl(event: Any):
                 stats=_bot_stats,
                 delivery=delivery,
                 progress_fn=on_progress,
+                reasoning_effort=_reasoning_effort_for(chat_id),
             )
         except asyncio.CancelledError:
             TASKS.finish(
@@ -914,48 +919,70 @@ async def _handler_impl(event: Any):
             await safe_reply(event, l10n.t("error_notice"))
 
 
-def _settings_rows(chat_id) -> InlineKeyboardMarkup:
-    return InlineKeyboardMarkup(
-        inline_keyboard=[
-            [
-                InlineKeyboardButton(
-                    text=l10n.t("btn_model", model=_current_model_label(chat_id)),
-                    callback_data="settings:model",
-                )
-            ],
-            [
-                InlineKeyboardButton(
-                    text=l10n.t(
-                        "btn_reasoning",
-                        state=_state_label(chat_id, reasoning_hidden),
-                    ),
-                    callback_data="settings:reasoning",
-                )
-            ],
-            [
-                InlineKeyboardButton(
-                    text=l10n.t("btn_tools", state=_state_label(chat_id, tools_hidden)),
-                    callback_data="settings:tools",
-                )
-            ],
+def _settings_rows(chat_id, is_private=None) -> InlineKeyboardMarkup:
+    private = chat_id > 0 if is_private is None else bool(is_private)
+    rows = [
+        [
+            InlineKeyboardButton(
+                text=l10n.t("btn_model", model=_current_model_label(chat_id)),
+                callback_data="settings:model",
+            )
+        ],
+        [
+            InlineKeyboardButton(
+                text=l10n.t(
+                    "btn_reasoning",
+                    state=_state_label(chat_id, reasoning_hidden),
+                ),
+                callback_data="settings:reasoning",
+            )
+        ],
+        [
+            InlineKeyboardButton(
+                text=l10n.t(
+                    "btn_reasoning_api",
+                    state=_on_off_label(chat_id, reasoning_on),
+                ),
+                callback_data="settings:reasoning_api",
+            )
+        ],
+        [
+            InlineKeyboardButton(
+                text=l10n.t("btn_effort", effort=_reasoning_effort_label(chat_id)),
+                callback_data="settings:effort",
+            )
+        ],
+        [
+            InlineKeyboardButton(
+                text=l10n.t("btn_tools", state=_state_label(chat_id, tools_hidden)),
+                callback_data="settings:tools",
+            )
+        ],
+    ]
+    if private:
+        rows.append(
             [
                 InlineKeyboardButton(
                     text=l10n.t("btn_coder", state=_on_off_label(chat_id, coder_chats)),
                     callback_data="settings:coder",
                 )
-            ],
-            [
-                InlineKeyboardButton(
-                    text=l10n.t("btn_clear_context"), callback_data="settings:clear"
-                )
-            ],
-            [
-                InlineKeyboardButton(
-                    text=l10n.t("btn_system_prompt"), callback_data="settings:prompt"
-                )
-            ],
+            ]
+        )
+    rows.append(
+        [
+            InlineKeyboardButton(
+                text=l10n.t("btn_clear_context"), callback_data="settings:clear"
+            )
         ]
     )
+    rows.append(
+        [
+            InlineKeyboardButton(
+                text=l10n.t("btn_system_prompt"), callback_data="settings:prompt"
+            )
+        ]
+    )
+    return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
 MODEL_MENU_LIMIT = 20
@@ -1025,20 +1052,18 @@ def _on_off_label(chat_id, active) -> str:
     return l10n.t("state_on") if chat_id in active else l10n.t("state_off")
 
 
-def _settings_text(chat_id, is_private=None):
-    limit = core.history_limit(
-        chat_id, is_private, userbot.DM_HISTORY_LIMIT, userbot.GROUP_HISTORY_LIMIT
-    )
-    ctx_len = len(chat_history.get(chat_id, deque()))
-    return (
-        f"{l10n.t('settings_title')}\n"
-        f"{l10n.t('model_label')}: {_current_model_label(chat_id)}\n"
-        f"{l10n.t('reasoning_label')}: {_state_label(chat_id, reasoning_hidden)}\n"
-        f"{l10n.t('tools_label')}: {_state_label(chat_id, tools_hidden)}\n"
-        f"{l10n.t('coder_label')}: {_on_off_label(chat_id, coder_chats)}\n"
-        f"{l10n.t('context_label')}: {ctx_len}/{limit}\n"
-        f"{l10n.t('task_label')}: {core.task_state_label(TASKS.get(chat_id))}"
-    )
+def _reasoning_effort_label(chat_id) -> str:
+    return reasoning_efforts.get(chat_id, userbot.DEFAULT_REASONING_EFFORT)
+
+
+def _reasoning_effort_for(chat_id):
+    if chat_id not in reasoning_on:
+        return None
+    return reasoning_efforts.get(chat_id, userbot.DEFAULT_REASONING_EFFORT)
+
+
+def _settings_text(chat_id=None, is_private=None):
+    return l10n.t("settings_title")
 
 
 async def _answer(event, text=None, alert=False) -> None:
@@ -1050,7 +1075,11 @@ async def _edit_settings(event, chat_id, text=None, buttons=None) -> None:
     try:
         await event.edit(
             text if text is not None else _settings_text(chat_id, event.is_private),
-            buttons if buttons is not None else _settings_rows(chat_id),
+            (
+                buttons
+                if buttons is not None
+                else _settings_rows(chat_id, event.is_private)
+            ),
         )
     except (RPCError, OSError, ValueError, TypeError, OverflowError) as exc:
         logger.debug("Не удалось обновить меню настроек: %r", exc)
@@ -1108,6 +1137,15 @@ async def _callback_handler_impl(event: Any):
     if action == "reasoning":
         await _toggle(chat_id, reasoning_hidden)
         save_state()
+    elif action == "reasoning_api":
+        await _toggle(chat_id, reasoning_on)
+        save_state()
+    elif action == "effort":
+        async with ctx_lock:
+            reasoning_efforts[chat_id] = userbot.next_reasoning_effort(
+                _reasoning_effort_label(chat_id)
+            )
+        save_state()
     elif action == "tools":
         await _toggle(chat_id, tools_hidden)
         save_state()
@@ -1119,6 +1157,7 @@ async def _callback_handler_impl(event: Any):
         save_state()
         if chat_id not in coder_chats:
             SESSIONS.cancel(chat_id, reason="кодер выключен", logger=logger)
+        await userbot.refresh_contract()
     elif action == "clear":
         limit = core.history_limit(
             chat_id,
@@ -1129,6 +1168,8 @@ async def _callback_handler_impl(event: Any):
         async with ctx_lock:
             core.history_for(chat_history, chat_id, limit).clear()
         save_history()
+        if chat_id in coder_chats:
+            await userbot.refresh_contract()
     elif action == "pick" and arg:
         picked = _resolve_picked_model(arg)
         if picked is None:

@@ -213,6 +213,7 @@ _MODE_DICT_ATTRS = (
     "chat_history",
     "last_chat_activity",
     "inline_prompts",
+    "reasoning_efforts",
 )
 _MODE_SET_ATTRS = (
     "coder_chats",
@@ -220,6 +221,7 @@ _MODE_SET_ATTRS = (
     "tools_hidden",
     "recent_reply_ids",
     "seen_msg_keys",
+    "reasoning_on",
 )
 _MODE_BOOL_ATTRS = ("inline_mode",)
 _ABSENT_KEY = "__absent_attrs__"
@@ -2904,6 +2906,8 @@ class _StoreStub:
         self.coder_chats = set()
         self.reasoning_hidden = set()
         self.tools_hidden = set()
+        self.reasoning_on = set()
+        self.reasoning_efforts = {}
         self.seen_msg_keys = set()
         self.last_chat_activity = {}
 
@@ -5066,6 +5070,9 @@ class ContractPromptTest(BotTestCase):
         saved_dir = userbot.CONTRACT_DIR
         userbot.CONTRACT_DIR = tmp
         self.addCleanup(setattr, userbot, "CONTRACT_DIR", saved_dir)
+        saved_cache = userbot.CONTRACT_CACHE_DIR
+        userbot.CONTRACT_CACHE_DIR = tmp / "empty_cache"
+        self.addCleanup(setattr, userbot, "CONTRACT_CACHE_DIR", saved_cache)
         self._reset_cache()
 
     def _reset_cache(self):
@@ -5079,12 +5086,13 @@ class ContractPromptTest(BotTestCase):
         self.assertIn("Anti-AI traces", text)
         self.assertIn("//full", text)
 
-    def test_capabilities_alias_resolved(self):
+    def test_contract_status_names(self):
         self.assertEqual(
-            userbot._contract_status("capabilities.server.md"), "capabilities.md (ok)"
+            userbot._contract_status("capabilities.md"), "capabilities.md (ok)"
         )
         self.assertEqual(userbot._contract_status("contract.md"), "contract.md (ok)")
         self.assertEqual(userbot._contract_status("missing.md"), "missing.md (нет)")
+        self.assertNotIn("capabilities.server.md", userbot.CONTRACT_FILES)
 
     def test_contract_cached_until_mtime_changes(self):
         first = userbot.load_contract()
@@ -5117,12 +5125,16 @@ class ContractPromptTest(BotTestCase):
         self.assertTrue(contract)
         self.assertIn(
             contract,
-            userbot.system_prompt_report(
-                self.CHAT_ID, mode="coder", with_contract=True
-            ),
+            userbot.system_for(self.CHAT_ID, mode="coder", with_contract=True),
         )
-        report = userbot.system_prompt_report(self.CHAT_ID, mode="coder")
-        self.assertNotIn(contract, report)
+        self.assertNotIn(contract, userbot.system_for(self.CHAT_ID, mode="coder"))
+        for mode in ("coder", "bot", "userbot"):
+            with self.subTest(mode=mode):
+                report = userbot.system_prompt_report(
+                    self.CHAT_ID, mode=mode, with_contract=True
+                )
+                self.assertNotIn(contract, report)
+                self.assertIn(l10n.t("contract_on"), report)
 
     def test_system_prompt_report_shape(self):
         report = userbot.system_prompt_report(self.CHAT_ID, mode="bot")
@@ -5155,6 +5167,16 @@ class ContractPromptTest(BotTestCase):
 
 
 class ContractDirTest(BotTestCase):
+    def setUp(self):
+        super().setUp()
+        saved = userbot.CONTRACT_CACHE_DIR
+        userbot.CONTRACT_CACHE_DIR = (
+            Path(tempfile.mkdtemp(prefix="danybot_ccache_")) / "empty"
+        )
+        self.addCleanup(setattr, userbot, "CONTRACT_CACHE_DIR", saved)
+        self.addCleanup(shutil.rmtree, userbot.CONTRACT_CACHE_DIR.parent, True)
+        userbot._contract_cache.update({"key": None, "text": ""})
+
     def test_env_dir_wins(self):
         with mock.patch.dict(os.environ, {"CONTRACT_DIR": "somewhere/cdn"}):
             self.assertEqual(userbot._resolve_contract_dir(), Path("somewhere/cdn"))
@@ -5221,9 +5243,11 @@ class ContractDirTest(BotTestCase):
         userbot.EXTRA_SYSTEM = ""
         self.assertNotIn("ДОПОЛНИТЕЛЬНО", userbot.system_for(1, mode="userbot"))
 
-    def test_system_prompt_report_truncates(self):
+    def test_system_prompt_report_has_no_prompt_body(self):
         report = userbot.system_prompt_report(1, mode="userbot", limit=20)
-        self.assertIn(f"({l10n.t('truncated_label')})", report)
+        self.assertNotIn(userbot.SYSTEM_PROMPT, report)
+        self.assertIn(l10n.t("mode_label"), report)
+        self.assertIn(l10n.t("length_label"), report)
 
 
 class DatacenterTest(BotTestCase):
@@ -5794,27 +5818,11 @@ class TaskJournalTest(BotTestCase):
         self.assertEqual(userbot.model_overrides, {1: "m"})
         self.assertEqual(userbot.coder_chats, {1})
 
-    def test_command_state_reports_task(self):
+    def test_command_state_task_removed(self):
         out = core.handle_command_state(
-            ("task", None),
-            1,
-            True,
-            {},
-            {},
-            10,
-            10,
-            "m",
-            [],
-            "help",
-            task_text="Задача: Завершена",
-        )
-        self.assertIsNotNone(out)
-        self.assertEqual(cast(Any, out)[0], "Задача: Завершена")
-        empty = core.handle_command_state(
             ("task", None), 1, True, {}, {}, 10, 10, "m", [], "help"
         )
-        self.assertIsNotNone(empty)
-        self.assertIn("Журнала задач", cast(Any, empty)[0])
+        self.assertIsNone(out)
 
 
 class SessionRegistryTest(BotTestCase):
@@ -7167,26 +7175,13 @@ class BotHandlerTest(BotTestCase):
         self.assertEqual(len(calls), 2)
         self.assertEqual(finished, ["done", "done"])
 
-    def test_task_command_reports_journal(self):
-        bot.TASKS.begin(55, "проверка журнала", model="m")
-        bot.TASKS.finish(55, core.TASK_DONE)
+    def test_task_command_removed(self):
+        self.assertIsNone(bot.handle_bot_commands("/task"))
+        self.assertIsNone(userbot.handle_commands(".db task"))
         event = self._group_event("/task", chat_id=55, sender_id=self.OWNER)
         self._run(event)
-        self.assertIn("Завершена", event.sent[0])
-        self.assertIn("проверка журнала", event.sent[0])
+        self.assertEqual(event.sent, [])
         self.assertEqual(self.stream_calls, [])
-
-    def test_task_command_without_history(self):
-        event = self._group_event("/task", chat_id=56, sender_id=self.OWNER)
-        self._run(event)
-        self.assertIn("не было", event.sent[0])
-
-    def test_task_command_is_owner_only(self):
-        bot.TASKS.begin(58, "секретный промпт", model="m")
-        event = self._group_event("/task", chat_id=58, sender_id=1)
-        self._run(event)
-        self.assertNotIn("секретный промпт", event.sent[0])
-        self.assertIn("только владельцу", event.sent[0])
 
     def test_models_command_is_owner_only(self):
         event = self._group_event("/models", chat_id=59, sender_id=1)
@@ -7196,12 +7191,10 @@ class BotHandlerTest(BotTestCase):
 
     def test_settings_show_task_state(self):
         event = self._run(self._group_event("/settings", sender_id=self.OWNER))
-        self.assertIn(f"{l10n.t('task_label')}: {l10n.t('task_none')}", event.sent[0])
+        self.assertEqual(event.sent[0], l10n.t("settings_title"))
         bot.TASKS.begin(57, "задача", model="m")
         bot.TASKS.finish(57, core.TASK_STOPPED, reason="лимит", rounds=3, tools=2)
-        text = bot._settings_text(57)
-        self.assertIn(l10n.t("task_stopped_short"), text)
-        self.assertIn(f"3 {l10n.t('task_rounds')}", text)
+        self.assertEqual(bot._settings_text(57), l10n.t("settings_title"))
 
     def test_new_message_cancels_running_request(self):
         self.addCleanup(bot.SESSIONS.cancel_all)
@@ -7534,8 +7527,11 @@ class CoderModeTest(BotTestCase):
         help_text = l10n.t("help_text")
         for name in menu:
             self.assertIn(f"/{name}", help_text)
-        for name in ("settings", "task", "lang"):
+        for name in ("settings", "lang"):
             self.assertIn(name, menu)
+        self.assertNotIn("task", menu)
+        self.assertNotIn("/task", help_text)
+        self.assertNotIn("/task", l10n.t("help_text", "en"))
 
     def test_bot_handler_uses_coder_tools(self):
         source = (PROJECT_DIR / "bot.py").read_text(encoding="utf-8")
@@ -7696,12 +7692,14 @@ class SettingsMenuTest(BotTestCase):
                 self.assertIsNone(userbot.handle_commands(text))
 
     def test_settings_rows_expose_every_toggle(self):
-        rows = bot._settings_rows(self.CHAT_ID)
+        rows = bot._settings_rows(self.CHAT_ID, is_private=True)
         self.assertEqual(
             rows_data(rows),
             {
                 "settings:model",
                 "settings:reasoning",
+                "settings:reasoning_api",
+                "settings:effort",
                 "settings:tools",
                 "settings:coder",
                 "settings:clear",
@@ -7709,11 +7707,17 @@ class SettingsMenuTest(BotTestCase):
             },
         )
 
+    def test_settings_rows_hide_coder_outside_dm(self):
+        data = rows_data(bot._settings_rows(-100500, is_private=False))
+        self.assertNotIn("settings:coder", data)
+        self.assertIn("settings:reasoning_api", data)
+        self.assertIn("settings:effort", data)
+
     def test_settings_text_reports_state(self):
         text = bot._settings_text(self.CHAT_ID)
-        self.assertIn(l10n.t("settings_title"), text)
-        self.assertIn(userbot.DANYAPI_MODEL, text)
-        self.assertIn(l10n.t("context_label"), text)
+        self.assertEqual(text, l10n.t("settings_title"))
+        self.assertNotIn(userbot.DANYAPI_MODEL, text)
+        self.assertNotIn(l10n.t("context_label"), text)
 
     def test_callback_toggles_visibility(self):
         bot.reasoning_hidden.discard(self.CHAT_ID)
@@ -7845,9 +7849,9 @@ class SettingsMenuTest(BotTestCase):
         self.assertEqual(len(bot.chat_history[group]), 0)
         self.assertEqual(bot.chat_history[group].maxlen, userbot.GROUP_HISTORY_LIMIT)
 
-    def test_settings_text_shows_dm_limit_in_private_chat(self):
+    def test_settings_text_has_no_keyboard_duplication(self):
         text = bot._settings_text(self.CHAT_ID, True)
-        self.assertIn(f"/{userbot.DM_HISTORY_LIMIT}", text)
+        self.assertEqual(text, l10n.t("settings_title"))
 
     def test_callback_pick_survives_long_model_name(self):
         long_name = "vendor/" + "x" * 70 + "/model"
@@ -7860,15 +7864,16 @@ class SettingsMenuTest(BotTestCase):
         asyncio.run(bot.callback_handler(event))
         self.assertEqual(bot.model_overrides[self.CHAT_ID], long_name)
 
-    def test_settings_text_lists_all_states(self):
+    def test_settings_buttons_show_all_states(self):
         bot.reasoning_hidden.add(self.CHAT_ID)
         bot.tools_hidden.add(self.CHAT_ID)
         bot.coder_chats.add(self.CHAT_ID)
-        text = bot._settings_text(self.CHAT_ID)
-        self.assertIn(l10n.t("reasoning_label"), text)
-        self.assertIn(l10n.t("tools_label"), text)
-        self.assertIn(l10n.t("coder_label"), text)
-        self.assertIn(l10n.t("state_on"), text)
+        buttons = rows_data_buttons(bot._settings_rows(self.CHAT_ID))
+        labels = {btn_data(btn): btn.text for btn in buttons}
+        self.assertIn(l10n.t("state_hidden"), labels["settings:reasoning"])
+        self.assertIn(l10n.t("state_hidden"), labels["settings:tools"])
+        self.assertIn(l10n.t("state_on"), labels["settings:coder"])
+        self.assertTrue(labels["settings:model"].startswith(l10n.t("model_label")))
 
     def _coder_button_text(self):
         return next(
@@ -9519,13 +9524,11 @@ class UserbotHandlerTest(BotTestCase):
         self.assertEqual(record.get("status"), core.TASK_STOPPED)
         self.assertIn("лимит циклов", record.get("reason", ""))
 
-    def test_task_command_in_userbot(self):
-        userbot.TASKS.begin(self.DM, "старая задача", model="m")
-        userbot.TASKS.finish(self.DM, core.TASK_INTERRUPTED, reason="прервана")
+    def test_task_command_removed_in_userbot(self):
+        self.assertIsNone(userbot.handle_commands(".db task"))
         event = self._run(self._event(".db task", sender_id=self.OWNER))
-        self.assertIn("Прервана", event.sent[0])
-        self.assertIn("старая задача", event.sent[0])
-        self.assertEqual(self.stream_calls, [])
+        self.assertEqual(event.sent, [])
+        self.assertEqual(len(self.stream_calls), 1)
 
     def test_falls_back_to_prompt_when_live_history_empty(self):
         saved = userbot.fetch_live_messages
@@ -12110,7 +12113,9 @@ class LanguageFlowTest(BotHandlerTest):
         self.assertEqual(core.handle_bot_commands("/language ru"), ("lang", "ru"))
 
     def test_userbot_help_lists_lang(self):
-        self.assertEqual(bot._menu_commands()[4].command, "lang")
+        menu = [cmd.command for cmd in bot._menu_commands()]
+        self.assertIn("lang", menu)
+        self.assertNotIn("task", menu)
         self.assertIn("lang", userbot.get_help_text())
 
     def test_userbot_lang_command_sets_language(self):
@@ -12313,6 +12318,239 @@ class BusinessModeTest(BotTestCase):
         event.reply = spy
         asyncio.run(bot.handler(event))
         self.assertNotIn(l10n.t("lang_pick_title"), sent)
+
+
+class ReasoningSettingsTest(BotHandlerTest):
+    def test_reasoning_api_toggle_callback(self):
+        event = _CallbackEvent("settings:reasoning_api", self.GROUP, self.OWNER)
+        asyncio.run(bot.callback_handler(event))
+        self.assertIn(self.GROUP, bot.reasoning_on)
+        asyncio.run(bot.callback_handler(event))
+        self.assertNotIn(self.GROUP, bot.reasoning_on)
+
+    def test_effort_cycles_and_persists(self):
+        self.addCleanup(bot.reasoning_efforts.pop, self.GROUP, None)
+        self.assertEqual(
+            bot._reasoning_effort_label(self.GROUP), userbot.DEFAULT_REASONING_EFFORT
+        )
+        seen = []
+        for _ in range(len(userbot.REASONING_EFFORTS)):
+            seen.append(bot._reasoning_effort_label(self.GROUP))
+            asyncio.run(
+                bot.callback_handler(
+                    _CallbackEvent("settings:effort", self.GROUP, self.OWNER)
+                )
+            )
+        self.assertEqual(set(seen), set(userbot.REASONING_EFFORTS))
+        self.assertEqual(
+            bot._reasoning_effort_label(self.GROUP), userbot.DEFAULT_REASONING_EFFORT
+        )
+
+    def test_next_reasoning_effort_wraps(self):
+        self.assertEqual(userbot.next_reasoning_effort("max"), "low")
+        self.assertEqual(userbot.next_reasoning_effort("junk"), "low")
+        self.assertEqual(
+            userbot.next_reasoning_effort("low"),
+            userbot.REASONING_EFFORTS[1],
+        )
+
+    def test_reasoning_effort_for_uses_state(self):
+        self.addCleanup(bot.reasoning_on.discard, self.GROUP)
+        self.addCleanup(bot.reasoning_efforts.pop, self.GROUP, None)
+        bot.reasoning_on.discard(self.GROUP)
+        bot.reasoning_efforts.pop(self.GROUP, None)
+        self.assertIsNone(bot._reasoning_effort_for(self.GROUP))
+        bot.reasoning_on.add(self.GROUP)
+        self.assertEqual(
+            bot._reasoning_effort_for(self.GROUP),
+            userbot.DEFAULT_REASONING_EFFORT,
+        )
+        bot.reasoning_efforts[self.GROUP] = "max"
+        self.assertEqual(bot._reasoning_effort_for(self.GROUP), "max")
+
+    def test_userbot_reasoning_effort_for_uses_state(self):
+        self.addCleanup(userbot.reasoning_on.discard, 555001)
+        self.addCleanup(userbot.reasoning_efforts.pop, 555001, None)
+        userbot.reasoning_on.discard(555001)
+        userbot.reasoning_efforts.pop(555001, None)
+        self.assertIsNone(userbot.reasoning_effort_for(555001))
+        userbot.reasoning_on.add(555001)
+        self.assertEqual(
+            userbot.reasoning_effort_for(555001),
+            userbot.DEFAULT_REASONING_EFFORT,
+        )
+        userbot.reasoning_efforts[555001] = "low"
+        self.assertEqual(userbot.reasoning_effort_for(555001), "low")
+
+    def test_stream_passes_reasoning_effort(self):
+        fake_ai = FakeAI([[make_chunk(make_delta(content="ok"))]])
+        saved = userbot.ai
+        self.addCleanup(setattr, userbot, "ai", saved)
+        userbot.ai = fake_ai
+
+        async def noop(_part):
+            return None
+
+        asyncio.run(
+            userbot.stream_with_tools(
+                [{"role": "user", "content": "q"}],
+                "m",
+                self.GROUP,
+                noop,
+                noop,
+                reasoning_effort="high",
+            )
+        )
+        self.assertEqual(fake_ai.chat.completions.calls[0]["reasoning_effort"], "high")
+
+    def test_prompt_callback_has_no_prompt_body(self):
+        event = _CallbackEvent("settings:prompt", self.GROUP, self.OWNER)
+        asyncio.run(bot.callback_handler(event))
+        joined = "\n".join(reply[0] for reply in event.replies)
+        self.assertNotIn(userbot.SYSTEM_PROMPT_BOT, joined)
+        self.assertIn(l10n.t("mode_label"), joined)
+
+    def test_state_roundtrip_keeps_reasoning_settings(self):
+        userbot.reasoning_on.add(424242)
+        userbot.reasoning_efforts[424242] = "max"
+        userbot.save_state()
+        userbot.reasoning_on.discard(424242)
+        userbot.reasoning_efforts.pop(424242, None)
+        userbot.load_state()
+        self.assertIn(424242, userbot.reasoning_on)
+        self.assertEqual(userbot.reasoning_efforts.get(424242), "max")
+
+
+class ContractTriggerTest(BotHandlerTest):
+    def _fake_refresh(self):
+        calls = []
+
+        async def fake_refresh():
+            calls.append(1)
+            return {}
+
+        saved = userbot.refresh_contract
+        self.addCleanup(setattr, userbot, "refresh_contract", saved)
+        userbot.refresh_contract = fake_refresh
+        return calls
+
+    def test_agent_toggle_refreshes_contract(self):
+        self.addCleanup(bot.coder_chats.discard, 900)
+        calls = self._fake_refresh()
+        self._run(
+            self._group_event(
+                "/agent on", chat_id=900, is_private=True, sender_id=self.OWNER
+            )
+        )
+        self._run(
+            self._group_event(
+                "/agent off", chat_id=900, is_private=True, sender_id=self.OWNER
+            )
+        )
+        self.assertEqual(len(calls), 2)
+
+    def test_clear_in_agent_mode_refreshes_contract(self):
+        self.addCleanup(bot.coder_chats.discard, 901)
+        bot.coder_chats.add(901)
+        calls = self._fake_refresh()
+        self._run(
+            self._group_event(
+                "/clear", chat_id=901, is_private=True, sender_id=self.OWNER
+            )
+        )
+        self.assertEqual(len(calls), 1)
+
+    def test_settings_coder_callback_refreshes_contract(self):
+        self.addCleanup(bot.coder_chats.discard, 902)
+        calls = self._fake_refresh()
+        asyncio.run(
+            bot.callback_handler(_CallbackEvent("settings:coder", 902, self.OWNER))
+        )
+        self.assertEqual(len(calls), 1)
+
+    def test_settings_clear_in_agent_mode_refreshes_contract(self):
+        self.addCleanup(bot.coder_chats.discard, 903)
+        bot.coder_chats.add(903)
+        calls = self._fake_refresh()
+        asyncio.run(
+            bot.callback_handler(_CallbackEvent("settings:clear", 903, self.OWNER))
+        )
+        self.assertEqual(len(calls), 1)
+
+    def test_clear_without_agent_mode_skips_refresh(self):
+        calls = self._fake_refresh()
+        self._run(
+            self._group_event(
+                "/clear", chat_id=904, is_private=True, sender_id=self.OWNER
+            )
+        )
+        self.assertEqual(calls, [])
+
+
+class ContractRefreshTest(BotTestCase):
+    def setUp(self):
+        super().setUp()
+        tmp = Path(tempfile.mkdtemp(prefix="danybot_refresh_"))
+        self.addCleanup(shutil.rmtree, tmp, True)
+        for attr, value in (
+            ("CONTRACT_CACHE_DIR", tmp / "cache"),
+            ("CONTRACT_URL", "https://example.test/cdn"),
+        ):
+            saved = getattr(userbot, attr)
+            self.addCleanup(setattr, userbot, attr, saved)
+            setattr(userbot, attr, value)
+        userbot._contract_cache.update({"key": None, "text": ""})
+
+    def test_refresh_downloads_into_cache(self):
+        class _Resp:
+            def __init__(self, text):
+                self.text = text
+
+            def raise_for_status(self):
+                return None
+
+        class _Client:
+            def __init__(self, **_kwargs):
+                pass
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *_args):
+                return False
+
+            async def get(self, url):
+                return _Resp(f"content of {url}")
+
+        with mock.patch.object(userbot.httpx, "AsyncClient", _Client):
+            result = asyncio.run(userbot.refresh_contract())
+        self.assertEqual(result, {"capabilities.md": True, "contract.md": True})
+        text = (userbot.CONTRACT_CACHE_DIR / "contract.md").read_text(encoding="utf-8")
+        self.assertIn("contract.md", text)
+
+    def test_refresh_reports_failures(self):
+        class _Client:
+            def __init__(self, **_kwargs):
+                pass
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *_args):
+                return False
+
+            async def get(self, url):
+                raise userbot.httpx.ConnectError("down")
+
+        with mock.patch.object(userbot.httpx, "AsyncClient", _Client):
+            result = asyncio.run(userbot.refresh_contract())
+        self.assertEqual(result, {"capabilities.md": False, "contract.md": False})
+
+    def test_cache_dir_takes_priority(self):
+        cache_file = userbot.CONTRACT_CACHE_DIR / "contract.md"
+        cache_file.parent.mkdir(parents=True, exist_ok=True)
+        cache_file.write_text("cached contract", encoding="utf-8")
+        self.assertIn("cached contract", userbot.load_contract())
 
 
 class _AggregateResult:
