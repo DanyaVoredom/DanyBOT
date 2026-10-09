@@ -60,6 +60,9 @@ def _env_bool(name: str, default: bool) -> bool:
 AI_RETRY_ATTEMPTS = max(1, _env_int("AI_RETRY_ATTEMPTS", 5))
 AI_RETRY_BASE_DELAY = max(0.0, _env_float("AI_RETRY_BASE_DELAY", 0.5))
 AI_RETRY_MAX_DELAY = max(0.0, _env_float("AI_RETRY_MAX_DELAY", 20.0))
+RL_RETRY_ATTEMPTS = max(1, _env_int("RL_RETRY_ATTEMPTS", 12))
+RL_RETRY_BASE_DELAY = max(0.0, _env_float("RL_RETRY_BASE_DELAY", 2.0))
+RL_RETRY_MAX_DELAY = max(0.0, _env_float("RL_RETRY_MAX_DELAY", 90.0))
 
 _TRANSIENT_AI_NAMES = (
     "APIConnectionError",
@@ -93,6 +96,53 @@ def retry_delay(
     return min(c, b * (2 ** max(0, attempt)))
 
 
+def rate_limit_delay(
+    attempt: int, base: float | None = None, cap: float | None = None
+) -> float:
+    b = RL_RETRY_BASE_DELAY if base is None else max(0.0, base)
+    c = RL_RETRY_MAX_DELAY if cap is None else max(0.0, cap)
+    return min(c, b * (2 ** max(0, attempt)))
+
+
+def retry_after_seconds(exc: BaseException) -> float | None:
+    for holder in (exc, getattr(exc, "response", None), getattr(exc, "body", None)):
+        if holder is None:
+            continue
+        headers = getattr(holder, "headers", None)
+        if headers is None and isinstance(holder, dict):
+            headers = holder.get("headers")
+        if not headers:
+            continue
+        raw = None
+        try:
+            raw = headers.get("retry-after") or headers.get("Retry-After")
+        except (AttributeError, TypeError):
+            raw = None
+        if raw is None:
+            continue
+        try:
+            value = float(str(raw).strip())
+        except ValueError:
+            continue
+        if value >= 0:
+            return value
+    return None
+
+
+def retry_policy(
+    exc: BaseException, attempt: int
+) -> tuple[int, float]:
+    if is_rate_limit_error(exc):
+        attempt_no = attempt + 1
+        delay = rate_limit_delay(attempt)
+        header = retry_after_seconds(exc)
+        if header is not None:
+            delay = max(delay, min(header, RL_RETRY_MAX_DELAY))
+        return RL_RETRY_ATTEMPTS, delay
+    attempt_no = attempt + 1
+    return AI_RETRY_ATTEMPTS, retry_delay(attempt)
+
+
 def is_transient_ai_error(exc: BaseException) -> bool:
     if isinstance(exc, (asyncio.TimeoutError, OSError)):
         return True
@@ -124,9 +174,10 @@ async def call_with_retry(
     base_delay=None,
     max_delay=None,
 ):
-    tries = AI_RETRY_ATTEMPTS if attempts is None else max(1, int(attempts))
+    max_attempts = max(1, int(attempts)) if attempts is not None else None
     last = None
-    for attempt in range(tries):
+    attempt = 0
+    while True:
         try:
             return await factory()
         except asyncio.CancelledError:
@@ -135,11 +186,15 @@ async def call_with_retry(
             if not is_transient_ai_error(exc):
                 raise
             last = exc
+            policy_attempts, delay = retry_policy(exc, attempt)
+            tries = max_attempts if max_attempts is not None else policy_attempts
+            if base_delay is not None or max_delay is not None:
+                delay = retry_delay(attempt, base_delay, max_delay)
             if attempt >= tries - 1:
                 break
-            delay = retry_delay(attempt, base_delay, max_delay)
+            attempt += 1
             if on_retry is not None:
-                on_retry(exc, attempt + 1, delay)
+                on_retry(exc, attempt, delay)
             if delay > 0:
                 await asyncio.sleep(delay)
     if last is None:

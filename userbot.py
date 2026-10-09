@@ -808,15 +808,16 @@ async def stream_with_tools(
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
+                policy_attempts, delay = core.retry_policy(exc, stream_retry)
                 retry_stream = (
                     not emitted_output
                     and core.is_transient_ai_error(exc)
-                    and stream_retry < core.AI_RETRY_ATTEMPTS - 1
+                    and stream_retry < policy_attempts - 1
                 )
                 if not retry_stream:
                     raise
                 stream_retry += 1
-                retry_delay = core.retry_delay(stream_retry - 1)
+                retry_delay = delay
                 _on_retry(exc, stream_retry, retry_delay)
             finally:
                 if stream is not None:
