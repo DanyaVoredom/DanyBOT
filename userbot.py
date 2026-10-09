@@ -106,6 +106,9 @@ AI_RETRY_ATTEMPTS = max(1, _env_int("AI_RETRY_ATTEMPTS", 5))
 COOLDOWN = max(0.0, _env_float("COOLDOWN", 0.0))
 BOT_NAME = _env_str("BOT_NAME", "DanyBOT")
 SYSTEM_PROMPT_FILE = _env_str("SYSTEM_PROMPT_FILE", "")
+AWAY_ENABLED = _env_bool("AWAY_ENABLED", True)
+AWAY_AFTER = max(60, _env_int("AWAY_AFTER", 3600))
+AWAY_TEXT = _env_str("AWAY_TEXT", "привет. я не в сети. отправлено автоматически")
 
 CODER_SYSTEM_PROMPT = _env_str(
     "CODER_SYSTEM_PROMPT",
@@ -213,6 +216,8 @@ recent_reply_ids: set[tuple[int, int]] = set()
 seen_msg_keys: set[tuple[int, int]] = set()
 last_chat_activity: dict[int, float] = {}
 START_TIME = time.monotonic()
+last_human_activity: list[float] = [START_TIME]
+away_notified: set[int] = set()
 
 STORE: core.ModeStore = core.ModeStore(globals())
 SESSIONS = core.SessionRegistry()
@@ -921,6 +926,11 @@ async def _sender_is_bot(event) -> bool:
     return bool(getattr(await _get_sender(event), "bot", False))
 
 
+def mark_human_activity() -> None:
+    last_human_activity[0] = time.monotonic()
+    away_notified.clear()
+
+
 async def get_sender_label(event):
     sender = await _get_sender(event)
     if not sender:
@@ -1075,6 +1085,9 @@ async def _handler_impl(event: Any):
     if (chat_id, msg_id) in recent_reply_ids:
         return
 
+    if is_self:
+        mark_human_activity()
+
     is_private = event.is_private
     if is_private and await _sender_is_bot(event):
         return
@@ -1209,6 +1222,17 @@ async def _handler_impl(event: Any):
         GROUP_HISTORY_LIMIT,
         HISTORY_SAVER.mark_dirty,
     )
+
+    if (
+        AWAY_ENABLED
+        and is_private
+        and not is_self
+        and time.monotonic() - last_human_activity[0] > AWAY_AFTER
+    ):
+        if chat_id not in away_notified:
+            away_notified.add(chat_id)
+            await safe_reply(event, AWAY_TEXT)
+        return
 
     if not triggered:
         return
