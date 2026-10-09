@@ -657,6 +657,7 @@ FILE_TOOL_NAMES = (
     "list_dir",
     "search_files",
     "execute_script",
+    "upload_files",
 )
 
 FILE_TOOLS: list[dict[str, Any]] = [
@@ -754,6 +755,27 @@ FILE_TOOLS: list[dict[str, Any]] = [
                     },
                 },
                 "required": ["code"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "upload_files",
+            "description": (
+                "Загрузить файлы с сервера в текущий чат Telegram"
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "path": {"type": "string"},
+                    "paths": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                    },
+                    "caption": {"type": "string"},
+                    "chat_id": {"type": "integer"},
+                },
             },
         },
     },
@@ -1851,6 +1873,67 @@ async def _tool_execute_script(arguments, chat_id, client, stats, unrestricted=F
     return f"{result}\n{note}" if note else result
 
 
+MAX_UPLOAD_BYTES = 2_000_000_000
+MAX_UPLOAD_FILES = 10
+
+
+async def _tool_upload_files(arguments, chat_id, client, stats, unrestricted=False):
+    if client is None:
+        return "Нет активного клиента для отправки файлов."
+    target = _int_arg(arguments, "chat_id", int(chat_id or 0), -10**15, 10**15)
+    if not target:
+        return "Не указан chat_id."
+    caption = _str_arg(arguments, "caption")
+    raw_paths = arguments.get("paths")
+    if raw_paths is None:
+        single = _str_arg(arguments, "path")
+        raw_paths = [single] if single else []
+    elif isinstance(raw_paths, str):
+        raw_paths = [raw_paths] if raw_paths.strip() else []
+    elif not isinstance(raw_paths, (list, tuple)):
+        return "Поле paths должно быть списком строк."
+    else:
+        raw_paths = [str(item).strip() for item in raw_paths if str(item).strip()]
+    if not raw_paths:
+        return "Нужен путь: path или paths."
+    if len(raw_paths) > MAX_UPLOAD_FILES:
+        return f"Слишком много файлов: {len(raw_paths)} (максимум {MAX_UPLOAD_FILES})."
+    resolved: list[Path] = []
+    for raw in raw_paths:
+        path, err = _resolve_path(raw)
+        if err or path is None:
+            return err
+        if not path.exists():
+            return f"Файл не найден: {path}"
+        if not path.is_file():
+            return f"Это не файл: {path}"
+        try:
+            size = path.stat().st_size
+        except OSError as exc:
+            return f"Ошибка чтения: {exc}"
+        if size > MAX_UPLOAD_BYTES:
+            return f"Файл слишком большой: {path} ({size} байт)."
+        resolved.append(path)
+    sent: list[str] = []
+    try:
+        if len(resolved) == 1:
+            await client.send_file(
+                target, str(resolved[0]), caption=caption or None
+            )
+            sent.append(resolved[0].name)
+        else:
+            await client.send_file(
+                target,
+                [str(p) for p in resolved],
+                caption=caption or None,
+            )
+            sent.extend(p.name for p in resolved)
+    except (RPCError, OSError, ValueError, TypeError) as exc:
+        return f"Ошибка отправки: {exc}"
+    names = ", ".join(sent)
+    return f"Отправлено в {target}: {names}"
+
+
 async def _tool_memory_remember(arguments, chat_id, client, stats, unrestricted=False):
     import memory
 
@@ -1957,6 +2040,7 @@ _HANDLERS = {
     "list_dir": _tool_list_dir,
     "search_files": _tool_search_files,
     "execute_script": _tool_execute_script,
+    "upload_files": _tool_upload_files,
 }
 
 
