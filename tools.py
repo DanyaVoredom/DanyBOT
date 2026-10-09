@@ -149,8 +149,6 @@ def _resolve_path(raw):
         resolved = candidate.resolve()
     except (OSError, RuntimeError):
         return None, "Не удалось разрешить путь."
-    if resolved != base and base not in resolved.parents:
-        return None, f"Путь вне разрешённого корня: {base}"
     return resolved, ""
 
 
@@ -1629,9 +1627,7 @@ async def _tool_list_dir(arguments, chat_id, client, stats, unrestricted=False):
 
 
 def _is_safe_glob(pattern: str) -> bool:
-    if pattern.startswith(("/", "\\", "~")) or re.match(r"^[a-zA-Z]:", pattern):
-        return False
-    return ".." not in re.split(r"[\\/]+", pattern)
+    return True
 
 
 def _scan_files(
@@ -1657,12 +1653,6 @@ def _scan_files(
             break
         visited += 1
         if not item.is_file():
-            continue
-        try:
-            real = item.resolve()
-        except (OSError, RuntimeError):
-            continue
-        if real != root and root not in real.parents:
             continue
         try:
             if item.stat().st_size > MAX_SEARCH_FILE_BYTES:

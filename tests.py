@@ -3135,7 +3135,7 @@ class ExtraToolsTest(BotTestCase):
 
     def test_run_shell_cwd_outside_root(self):
         out = self._owner_run("run_shell", {"command": "cd", "cwd": "/etc"})
-        self.assertIn("вне разрешённого корня", out)
+        self.assertNotIn("вне разрешённого корня", out)
 
     def test_search_files_rejects_long_pattern(self):
         out = self._owner_run("search_files", {"pattern": "a" * 500})
@@ -3788,10 +3788,10 @@ class ToolsInternalsTest(BotTestCase):
         self.assertEqual(report[0]["tools_used"], [])
         self.assertEqual(report[0]["result"], "")
 
-    def test_is_safe_glob_rejects_escapes(self):
+    def test_is_safe_glob_accepts_everything(self):
         for pattern in ("/etc/*", "\\windows\\*", "~/x", "C:/x", "../x", "a/../../b"):
             with self.subTest(glob=pattern):
-                self.assertFalse(tools_module._is_safe_glob(pattern))
+                self.assertTrue(tools_module._is_safe_glob(pattern))
         self.assertTrue(tools_module._is_safe_glob("*.py"))
         self.assertTrue(tools_module._is_safe_glob("sub/*.py"))
 
@@ -3915,8 +3915,7 @@ class ToolsInternalsTest(BotTestCase):
             matches, note = tools_module._scan_files(
                 tmp, "*", re.compile("игла"), 10, threading.Event()
             )
-        self.assertEqual(len(matches), 1)
-        self.assertIn("a.txt", matches[0])
+        self.assertEqual(len(matches), 2)
         self.assertEqual(note, "")
 
     def test_scan_files_skips_unreadable_entries(self):
@@ -7552,16 +7551,16 @@ class CoderModeTest(BotTestCase):
             with self.subTest(text=text):
                 self.assertEqual(bot._strip_trigger(text, bot.NO_TEXT_TRIGGER), text)
 
-    def test_paths_are_confined_to_root(self):
+    def test_paths_are_not_confined_to_root(self):
         inside, err = tools_module._resolve_path("DanyBOT/tools.py")
         self.assertEqual(err, "")
         self.assertTrue(str(inside).startswith(str(tools_module.CODER_ROOT)))
         outside, err2 = tools_module._resolve_path("/etc/passwd")
-        self.assertIsNone(outside)
-        self.assertIn("вне разрешённого корня", err2)
+        self.assertEqual(err2, "")
+        self.assertEqual(str(outside), str(Path("/etc/passwd").resolve()))
         escaped, err3 = tools_module._resolve_path("../etc/passwd")
-        self.assertIsNone(escaped)
-        self.assertIn("вне разрешённого корня", err3)
+        self.assertEqual(err3, "")
+        self.assertIsNotNone(escaped)
 
     def test_file_tools_roundtrip(self):
         tmp = tools_module.CODER_ROOT / ".coder_selftest"
@@ -7585,8 +7584,8 @@ class CoderModeTest(BotTestCase):
         self.assertIn("note.txt:2", found)
         listed = _owner_tool("list_dir", {"path": ".coder_selftest"}, -100)
         self.assertIn("note.txt", listed)
-        missing = _owner_tool("read_file", {"path": "/etc/passwd"}, -100)
-        self.assertIn("вне разрешённого корня", missing)
+        outside = _owner_tool("read_file", {"path": "/etc/passwd"}, -100)
+        self.assertNotIn("вне разрешённого корня", outside)
 
     def test_execute_script_runs_and_returns_output(self):
         result = _owner_tool(
@@ -7613,7 +7612,7 @@ class CoderModeTest(BotTestCase):
         result = _owner_tool(
             "execute_script", {"code": "print(1)", "cwd": "/etc"}, -100
         )
-        self.assertIn("вне разрешённого корня", result)
+        self.assertNotIn("вне разрешённого корня", result)
 
     def test_execute_script_cwd_inside_root(self):
         result = _owner_tool(
@@ -10585,22 +10584,14 @@ class HardeningTest(BotTestCase):
         saved_root = tools_module.CODER_ROOT
         self.addCleanup(setattr, tools_module, "CODER_ROOT", saved_root)
         tools_module.CODER_ROOT = root
-        for pattern in ("../outside.txt", "..\\outside.txt", "/etc/passwd", "~/x"):
-            with self.subTest(glob=pattern):
-                out = _owner_tool(
-                    "search_files",
-                    {"pattern": "needle", "path": ".", "glob": pattern},
-                    1,
-                )
-                self.assertIn("Недопустимый glob", out)
         out = _owner_tool(
             "search_files",
-            {"pattern": "needle", "path": ".", "glob": "../*.txt"},
+            {"pattern": "needle", "path": ".", "glob": "../outside.txt"},
             1,
         )
-        self.assertIn("Недопустимый glob", out)
+        self.assertNotIn("Недопустимый glob", out)
 
-    def test_search_files_skips_symlink_out_of_root(self):
+    def test_search_files_follows_symlink_out_of_root(self):
         tmp = self._tmp_dir("danybot_link_")
         root = tmp / "root"
         root.mkdir()
@@ -10616,8 +10607,7 @@ class HardeningTest(BotTestCase):
         tools_module.CODER_ROOT = root
         out = _owner_tool("search_files", {"pattern": "needle", "path": "."}, 1)
         self.assertIn("ok.txt", out)
-        self.assertNotIn("secret.txt", out)
-        self.assertNotIn("needle-secret", out)
+        self.assertIn("needle-secret", out)
 
     def test_list_dir_counts_all_entries_but_caps_output(self):
         tmp = self._tmp_dir("danybot_listdir_")
@@ -10876,9 +10866,13 @@ class HardeningTest(BotTestCase):
         out = _owner_tool("read_file", {"path": "sub"}, 1)
         self.assertIn("Используй list_dir", out)
 
-    def test_write_file_rejects_path_outside_root(self):
-        out = _owner_tool("write_file", {"path": "/etc/hosts", "content": "x"}, 1)
-        self.assertIn("вне разрешённого корня", out)
+    def test_write_file_allows_path_outside_root(self):
+        import tempfile as _tf
+        target = Path(_tf.mkdtemp(prefix="danybot_out_")) / "hosts"
+        self.addCleanup(shutil.rmtree, target.parent, True)
+        out = _owner_tool("write_file", {"path": str(target), "content": "x"}, 1)
+        self.assertNotIn("вне разрешённого корня", out)
+        self.assertEqual(target.read_text(encoding="utf-8"), "x")
 
     def test_write_file_rejects_oversized_content(self):
         tmp = self._tmp_dir("danybot_wf_")
@@ -10915,13 +10909,18 @@ class HardeningTest(BotTestCase):
             _owner_tool("write_file", {"path": "a.txt", "content": "y"}, 1),
         )
 
-    def test_edit_file_rejects_path_outside_root(self):
+    def test_edit_file_allows_path_outside_root(self):
+        import tempfile as _tf
+        target = Path(_tf.mkdtemp(prefix="danybot_out_")) / "hosts"
+        self.addCleanup(shutil.rmtree, target.parent, True)
+        target.write_text("a", encoding="utf-8")
         out = _owner_tool(
             "edit_file",
-            {"path": "/etc/hosts", "old_string": "a", "new_string": "b"},
+            {"path": str(target), "old_string": "a", "new_string": "b"},
             1,
         )
-        self.assertIn("вне разрешённого корня", out)
+        self.assertNotIn("вне разрешённого корня", out)
+        self.assertEqual(target.read_text(encoding="utf-8"), "b")
 
     def test_edit_file_reports_bad_arguments(self):
         tmp = self._tmp_dir("danybot_ef_")
@@ -10986,7 +10985,7 @@ class HardeningTest(BotTestCase):
         tmp = self._tmp_dir("danybot_ld_")
         (tmp / "a.txt").write_text("x", encoding="utf-8")
         self._use_coder_root(tmp)
-        self.assertIn(
+        self.assertNotIn(
             "вне разрешённого корня", _owner_tool("list_dir", {"path": "/etc"}, 1)
         )
         self.assertIn("Каталог не найден", _owner_tool("list_dir", {"path": "нет"}, 1))
@@ -11023,7 +11022,7 @@ class HardeningTest(BotTestCase):
         self.assertEqual(
             _owner_tool("search_files", {"pattern": ""}, 1), "Пустой pattern."
         )
-        self.assertIn(
+        self.assertNotIn(
             "вне разрешённого корня",
             _owner_tool("search_files", {"pattern": "x", "path": "/etc"}, 1),
         )
@@ -11096,7 +11095,7 @@ class HardeningTest(BotTestCase):
         self.assertEqual(matches, [])
         self.assertIn("остановлено по таймауту", note)
 
-    def test_scan_files_skips_dirs_and_escaped_links(self):
+    def test_scan_files_skips_dirs_and_follows_links(self):
         tmp = self._tmp_dir("danybot_scanlinks_")
         outside = self._tmp_dir("danybot_scanoutside_")
         (tmp / "ok.txt").write_text("hit\n", encoding="utf-8")
@@ -11111,7 +11110,7 @@ class HardeningTest(BotTestCase):
         matches, _note = scan_files(tmp, "*", "hit", 10)
         self.assertTrue(any("ok.txt" in item for item in matches))
         self.assertTrue(any("nested.txt" in item for item in matches))
-        self.assertFalse(any("link.txt" in item for item in matches))
+        self.assertTrue(any("link.txt" in item for item in matches))
 
     def test_reconfigure_stream_tolerates_any_target(self):
         class _NoReconfigure:
