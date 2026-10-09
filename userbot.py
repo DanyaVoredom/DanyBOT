@@ -17,7 +17,9 @@ from telethon.errors import AuthKeyError, RPCError
 from telethon.sessions import StringSession
 
 import core
+import l10n
 import proxies
+import storage
 import tools as tools_module
 
 load_dotenv()
@@ -106,7 +108,7 @@ SYSTEM_PROMPT_FILE = _env_str("SYSTEM_PROMPT_FILE", "")
 
 CODER_SYSTEM_PROMPT = _env_str(
     "CODER_SYSTEM_PROMPT",
-    "Ты - DanyBOT в режиме кодера и работаешь как автономный агент. "
+    "Ты - DanyBOT в режиме автономного ИИ-агента и работаешь самостоятельно. "
     "Доступны инструменты read_file, write_file, edit_file, list_dir, "
     "search_files, execute_script, run_shell, web_search, fetch_url, get_time, "
     "memory_remember, memory_recall, memory_forget, memory_list, "
@@ -131,6 +133,11 @@ CODER_SYSTEM_PROMPT = _env_str(
 ENABLE_USERBOT = _env_bool("ENABLE_USERBOT", True)
 ENABLE_BOT = _env_bool("ENABLE_BOT", False)
 BOT_TOKEN = _env_str("BOT_TOKEN", "")
+INLINE_MODE = _env_bool("INLINE_MODE", True)
+BUSINESS_MODE = _env_bool("BUSINESS_MODE", True)
+INLINE_MAX_LEN = max(32, _env_int("INLINE_MAX_LEN", 2000))
+INLINE_CACHE_TIME = max(0, _env_int("INLINE_CACHE_TIME", 60))
+INLINE_MAX_TOKENS = max(64, _env_int("INLINE_MAX_TOKENS", 2048))
 
 
 def _env_pos_int(name: str) -> int | None:
@@ -174,8 +181,6 @@ HANDLER_ERRORS: tuple[type[BaseException], ...] = (
 
 SANITIZED_TOOLS = ("run_shell", "execute_script", "run_subagent")
 
-TOOL_ROUND_LIMIT_NOTE = "Остановлено: достигнут лимит раундов инструментов ({limit})."
-
 
 def _read_extra_system(path):
     if not path:
@@ -189,8 +194,8 @@ def _read_extra_system(path):
 
 EXTRA_SYSTEM = _read_extra_system(SYSTEM_PROMPT_FILE)
 
-STATE_FILE = Path(__file__).parent / "state_userbot.json"
-HISTORY_FILE = Path(__file__).parent / "history_userbot.json"
+STATE_FILE = "userbot_state"
+HISTORY_FILE = "userbot_history"
 
 MODELS: list[str] = [DANYAPI_MODEL]
 
@@ -324,8 +329,8 @@ def _contract_file(name):
 def _contract_status(name):
     path = _contract_file(name)
     if path is None:
-        return f"{name} (нет)"
-    return f"{path.name} (ok)"
+        return f"{name} ({l10n.t('contract_missing')})"
+    return f"{path.name} ({l10n.t('contract_ok')})"
 
 
 def _contract_signature():
@@ -389,19 +394,25 @@ def settings_report(chat_id):
     current = model_for(chat_id)
     ctx_len = len(chat_history.get(chat_id, deque()))
     limit = DM_HISTORY_LIMIT if chat_id > 0 else GROUP_HISTORY_LIMIT
-    reasoning_state = "скрыто" if chat_id in reasoning_hidden else "видно"
-    tools_state = "скрыто" if chat_id in tools_hidden else "видно"
+    reasoning_state = (
+        l10n.t("state_hidden")
+        if chat_id in reasoning_hidden
+        else l10n.t("state_visible")
+    )
+    tools_state = (
+        l10n.t("state_hidden") if chat_id in tools_hidden else l10n.t("state_visible")
+    )
     contract = load_contract()
     task_state = core.task_state_label(TASKS.get(chat_id))
     return (
-        "Настройки / Settings\n"
-        f"Модель / Model: {current}\n"
-        f"Рассуждения / Reasoning: {reasoning_state}\n"
-        f"Инструменты / Tools: {tools_state}\n"
-        f"Контекст / Context: {ctx_len}/{limit}\n"
-        f"Задача / Task: {task_state}\n"
-        f"Контракт / Contract: {'включён' if contract else 'выключен'} "
-        f"({len(contract)} символов)"
+        f"{l10n.t('settings_title')}\n"
+        f"{l10n.t('model_label')}: {current}\n"
+        f"{l10n.t('reasoning_label')}: {reasoning_state}\n"
+        f"{l10n.t('tools_label')}: {tools_state}\n"
+        f"{l10n.t('context_label')}: {ctx_len}/{limit}\n"
+        f"{l10n.t('task_label')}: {task_state}\n"
+        f"{l10n.t('contract_label')}: {l10n.t('contract_on') if contract else l10n.t('contract_off')} "
+        f"({len(contract)} {l10n.t('chars_word')})"
     )
 
 
@@ -410,15 +421,15 @@ def system_prompt_report(chat_id, mode="userbot", limit=3000, with_contract=Fals
     contract = load_contract()
     files = ", ".join(_contract_status(name) for name in CONTRACT_FILES)
     head = (
-        f"Режим / Mode: {mode}\n"
-        f"Длина / Length: {len(text)} символов\n"
-        f"Контракт / Contract: "
-        f"{'включён' if contract else 'выключен'} ({len(contract)} символов)\n"
-        f"Источник / Source: {CONTRACT_DIR} - {files}\n"
+        f"{l10n.t('mode_label')}: {l10n.t('prompt_mode_' + mode) if mode in ('bot', 'coder', 'userbot') else mode}\n"
+        f"{l10n.t('length_label')}: {len(text)} {l10n.t('chars_word')}\n"
+        f"{l10n.t('contract_label')}: "
+        f"{l10n.t('contract_on') if contract else l10n.t('contract_off')} ({len(contract)} {l10n.t('chars_word')})\n"
+        f"{l10n.t('source_label')}: {CONTRACT_DIR} - {files}\n"
     )
     if len(text) <= limit:
         return f"{head}\n{text}"
-    return f"{head}\n{text[:limit]}\n… (обрезано / truncated)"
+    return f"{head}\n{text[:limit]}\n... ({l10n.t('truncated_label')})"
 
 
 TOOLS = tools_module.TOOLS
@@ -486,20 +497,25 @@ async def verify_tool_call(
         max_tokens = VERIFY_TOKENS_TOOL
 
     async def _call():
-        return await asyncio.wait_for(
-            ai.chat.completions.create(
-                model=use_model,
-                messages=cast(
-                    Any,
-                    [
-                        {"role": "system", "content": prompt},
-                        {"role": "user", "content": payload},
-                    ],
-                ),
-                temperature=0,
-                max_tokens=max_tokens,
-                stream=False,
+        kwargs: dict[str, Any] = {
+            "model": use_model,
+            "messages": cast(
+                Any,
+                [
+                    {"role": "system", "content": prompt},
+                    {"role": "user", "content": payload},
+                ],
             ),
+            "temperature": 0,
+            "max_tokens": max_tokens,
+            "stream": False,
+        }
+        if PROMPT_CACHE_ENABLED:
+            kwargs["prompt_cache_key"] = l10n.cache_key(
+                cast(Any, kwargs["messages"]), use_model
+            )
+        return await asyncio.wait_for(
+            ai.chat.completions.create(**kwargs),
             timeout=REQUEST_TIMEOUT,
         )
 
@@ -552,20 +568,25 @@ async def sanitize_tool_output(
     use_model = SANITIZE_MODEL or model
 
     async def _call():
-        return await asyncio.wait_for(
-            ai.chat.completions.create(
-                model=use_model,
-                messages=cast(
-                    Any,
-                    [
-                        {"role": "system", "content": SANITIZE_PROMPT},
-                        {"role": "user", "content": output},
-                    ],
-                ),
-                temperature=0,
-                max_tokens=MAX_TOKENS,
-                stream=False,
+        kwargs: dict[str, Any] = {
+            "model": use_model,
+            "messages": cast(
+                Any,
+                [
+                    {"role": "system", "content": SANITIZE_PROMPT},
+                    {"role": "user", "content": output},
+                ],
             ),
+            "temperature": 0,
+            "max_tokens": MAX_TOKENS,
+            "stream": False,
+        }
+        if PROMPT_CACHE_ENABLED:
+            kwargs["prompt_cache_key"] = l10n.cache_key(
+                cast(Any, kwargs["messages"]), use_model
+            )
+        return await asyncio.wait_for(
+            ai.chat.completions.create(**kwargs),
             timeout=REQUEST_TIMEOUT,
         )
 
@@ -573,12 +594,12 @@ async def sanitize_tool_output(
         resp = await core.call_with_retry(_call)
     except (OpenAIError, OSError, ValueError, TypeError, asyncio.TimeoutError) as exc:
         logger.warning("Санитайзер недоступен: %r", exc)
-        return "[вывод скрыт: ошибка санитайзера]"
+        return l10n.t("sanitizer_error")
     try:
         message = resp.choices[0].message
     except (AttributeError, IndexError, TypeError) as exc:
         logger.warning("Санитайзер: пустой ответ: %r", exc)
-        return "[вывод скрыт: пустой ответ санитайзера]"
+        return l10n.t("sanitizer_empty")
     raw_content = getattr(message, "content", None)
     if isinstance(raw_content, list):
         content = "".join(str(x) for x in raw_content).strip()
@@ -586,7 +607,7 @@ async def sanitize_tool_output(
         content = (raw_content or "").strip()
     content = content.strip()
     if not content:
-        return "[вывод скрыт: пустой ответ санитайзера]"
+        return l10n.t("sanitizer_empty")
     return content
 
 
@@ -594,6 +615,9 @@ def _merge_tool_name(current: str, incoming: str, allowed) -> str:
     if current and current in allowed:
         return current
     return current + incoming
+
+
+PROMPT_CACHE_ENABLED = _env_bool("PROMPT_CACHE_ENABLED", True)
 
 
 async def stream_with_tools(
@@ -618,26 +642,31 @@ async def stream_with_tools(
     calls_made = 0
     while True:
         if rounds >= TOOL_MAX_ROUNDS:
-            reason = f"лимит раундов инструментов: {TOOL_MAX_ROUNDS}"
+            reason = l10n.t("task_reason_round_limit", limit=TOOL_MAX_ROUNDS)
             _report_progress(on_progress, rounds, calls_made, reason)
             answer = "".join(all_parts)
-            note = TOOL_ROUND_LIMIT_NOTE.format(limit=TOOL_MAX_ROUNDS)
+            note = l10n.t("round_limit_note", limit=TOOL_MAX_ROUNDS)
             return f"{answer}\n\n{note}" if answer.strip() else note
         rounds += 1
         working = core.trim_tool_history(working, TOOL_CONTEXT_MESSAGES)
         tool_calls: dict[int, dict[str, str]] = {}
         content_parts = []
 
-        async def _open_stream(messages=working):
+        cache_key_val = l10n.cache_key(working, model) if PROMPT_CACHE_ENABLED else None
+
+        async def _open_stream(messages=working, _ck=cache_key_val):
+            kwargs: dict[str, Any] = {
+                "model": model,
+                "messages": cast(Any, messages),
+                "temperature": 0.7,
+                "max_tokens": MAX_TOKENS,
+                "stream": True,
+                "tools": cast(Any, tools if tools is not None else TOOLS),
+            }
+            if PROMPT_CACHE_ENABLED and _ck:
+                kwargs["prompt_cache_key"] = _ck
             return await asyncio.wait_for(
-                ai.chat.completions.create(
-                    model=model,
-                    messages=cast(Any, messages),
-                    temperature=0.7,
-                    max_tokens=MAX_TOKENS,
-                    stream=True,
-                    tools=cast(Any, tools if tools is not None else TOOLS),
-                ),
+                ai.chat.completions.create(**kwargs),
                 timeout=REQUEST_TIMEOUT,
             )
 
@@ -723,19 +752,16 @@ async def stream_with_tools(
                 args = json.loads(slot["arguments"] or "{}")
             except (json.JSONDecodeError, ValueError) as exc:
                 snippet = str(slot["arguments"])[:200]
-                return f"Некорректный JSON аргументов: {exc}. Args: {snippet}"
+                return l10n.t("tool_bad_json", error=exc, snippet=snippet)
             if not isinstance(args, dict):
-                return (
-                    "Аргументы должны быть объектом JSON, получено: "
-                    f"{type(args).__name__}"
-                )
+                return l10n.t("tool_not_object", type_name=type(args).__name__)
             verify_model = TOOL_VERIFY_MODEL or model
             if (
                 verify_tools
                 and not unrestricted
                 and not await verify_tool_call(slot["name"], args, verify_model)
             ):
-                return "Вызов отклонён проверкой безопасности. Не повторяй его."
+                return l10n.t("tool_denied")
             if on_tool is not None:
                 await on_tool(slot["name"])
             result = await execute_tool(
@@ -842,6 +868,55 @@ def models_text(chat_id) -> str:
     return core.models_text(current, MODELS)
 
 
+def get_help_text() -> str:
+    return "\n".join(
+        [
+            l10n.t("trigger_aliases"),
+            l10n.t("cmd_help") + ":",
+            l10n.t("trigger_help_cmd"),
+            l10n.t("trigger_model_cmd"),
+            l10n.t("trigger_models_cmd"),
+            l10n.t("trigger_model_show"),
+            l10n.t("trigger_lang_cmd"),
+            l10n.t("trigger_clear_cmd"),
+            l10n.t("trigger_coder_cmd"),
+            l10n.t("trigger_reasoning_cmd"),
+            l10n.t("trigger_tools_cmd"),
+            l10n.t("trigger_prompt_cmd"),
+            l10n.t("trigger_settings_cmd"),
+            l10n.t("trigger_help_alias"),
+        ]
+    )
+
+
+async def inline_answer(prompt: str, model: str) -> str:
+    messages = [
+        {"role": "system", "content": system_for(0, mode="bot")},
+        {"role": "user", "content": prompt},
+    ]
+
+    async def _call():
+        kwargs: dict[str, Any] = {
+            "model": model,
+            "messages": cast(Any, messages),
+            "temperature": 0.7,
+            "max_tokens": INLINE_MAX_TOKENS,
+            "stream": False,
+        }
+        if PROMPT_CACHE_ENABLED:
+            kwargs["prompt_cache_key"] = l10n.cache_key(messages, model)
+        return await asyncio.wait_for(
+            ai.chat.completions.create(**kwargs), timeout=REQUEST_TIMEOUT
+        )
+
+    resp = await core.call_with_retry(_call)
+    message = resp.choices[0].message
+    raw_content = getattr(message, "content", None)
+    if isinstance(raw_content, list):
+        return "".join(str(x) for x in raw_content).strip()
+    return (raw_content or "").strip()
+
+
 async def refresh_models():
     global MODELS
 
@@ -867,24 +942,19 @@ async def refresh_models():
         logger.warning("Не удалось загрузить модели из DanyAPI: %s", exc)
 
 
-HELP_TEXT = (
-    "Алиасы триггера / Trigger aliases: .db .ai\n"
-    "Команды / Commands:\n"
-    ".db <текст/text> - вопрос / question\n"
-    ".db model <id> - сменить модель / set model\n"
-    ".db models - список моделей / list models\n"
-    ".db model - показать текущую модель / show current model\n"
-    ".db clear - очистить сохранённый контекст, история из Telegram / clear stored context, live history stays\n"
-    ".db coder - кодер-режим живёт в боте / coder mode lives in the bot\n"
-    ".db reasoning on/off - показ рассуждений / show reasoning\n"
-    ".db tools on/off - показ вызовов инструментов / show tool calls\n"
-    ".db prompt - системный промпт, только владелец / system prompt, owner only\n"
-    ".db settings - текущие настройки, только владелец / settings, owner only\n"
-    ".db help - эта справка / this help\n"
-)
-
-
 async def handler(event: Any):
+    user = getattr(event, "sender", None)
+    if user is None:
+        user = await _get_sender(event)
+    sender_id = getattr(event, "sender_id", 0) or 0
+    token = l10n.set_current_lang(l10n.resolve_user_lang(user, sender_id))
+    try:
+        await _handler_impl(event)
+    finally:
+        l10n.reset_current_lang(token)
+
+
+async def _handler_impl(event: Any):
     message = event.message
     if not message or not message.message:
         return
@@ -912,26 +982,43 @@ async def handler(event: Any):
         command = None
 
     if command and command[0] in ("coder", "coder_status"):
-        await safe_reply(event, "Кодер-режим работает только в боте: /coder on")
+        await safe_reply(event, l10n.t("coder_in_bot"))
+        return
+
+    if command and command[0] == "lang":
+        arg = command[1] if len(command) > 1 else None
+        if arg:
+            code = l10n.normalize_lang(arg)
+            if code != arg.strip().lower():
+                codes = ", ".join(l10n.SUPPORTED_LANGS)
+                await safe_reply(event, l10n.t("lang_invalid", codes=codes))
+                return
+            storage.set_user_lang(sender_id, code)
+            l10n.set_current_lang(code)
+            name = l10n.LANG_NAMES.get(code, code)
+            await safe_reply(event, l10n.t("lang_saved", name=name))
+            return
+        name = l10n.LANG_NAMES.get(l10n.current_lang(), l10n.current_lang())
+        await safe_reply(event, l10n.t("lang_current", name=name))
         return
 
     if command and command[0] == "prompt":
         if sender_id not in OWNER_IDS:
-            await safe_reply(event, "Системный промпт доступен только владельцу.")
+            await safe_reply(event, l10n.t("prompt_owner_only"))
             return
         await safe_reply(event, system_prompt_report(chat_id, mode="userbot"))
         return
 
     if command and command[0] == "settings":
         if sender_id not in OWNER_IDS:
-            await safe_reply(event, "Настройки доступны только владельцу.")
+            await safe_reply(event, l10n.t("settings_owner_only"))
             return
         await safe_reply(event, settings_report(chat_id))
         return
 
     if command and command[0] in core.VISIBILITY_COMMANDS:
         if sender_id not in OWNER_IDS:
-            await safe_reply(event, "Переключение доступно только владельцу.")
+            await safe_reply(event, l10n.t("toggle_owner_only"))
             return
         text_out, changed = core.apply_visibility_command(
             command, chat_id, reasoning_hidden, tools_hidden
@@ -943,7 +1030,7 @@ async def handler(event: Any):
 
     if command:
         if command[0] in core.OWNER_COMMANDS and sender_id not in OWNER_IDS:
-            await safe_reply(event, "Команда доступна только владельцу.")
+            await safe_reply(event, l10n.t("command_owner_only"))
             return
         resp = core.handle_command_state(
             command,
@@ -955,7 +1042,7 @@ async def handler(event: Any):
             GROUP_HISTORY_LIMIT,
             DANYAPI_MODEL,
             MODELS,
-            HELP_TEXT,
+            get_help_text(),
             task_text=TASKS.report(chat_id),
         )
         if resp is not None:
@@ -1080,7 +1167,7 @@ async def handler(event: Any):
             TASKS.finish(
                 chat_id,
                 core.TASK_INTERRUPTED,
-                reason="прерван новым запросом",
+                reason=l10n.t("task_reason_interrupted"),
                 token=record.get("token"),
             )
             raise
@@ -1118,7 +1205,7 @@ async def handler(event: Any):
     except HANDLER_ERRORS:
         logger.exception("Ошибка генерации ответа")
         if not delivery.get("delivered"):
-            await safe_reply(event, core.ERROR_NOTICE)
+            await safe_reply(event, l10n.t("error_notice"))
 
 
 async def disconnect_quietly(timeout=10):

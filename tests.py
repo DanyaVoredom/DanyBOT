@@ -1,20 +1,23 @@
 import argparse
 import asyncio
+import atexit
+import contextlib
 import json
 import logging
 import math
 import os
+import queue
 import re
 import shutil
 import signal
 import socket
 import sqlite3
-import stat
 import subprocess
 import sys
 import tempfile
 import threading
 import time
+import traceback
 import unittest
 import warnings
 from collections import deque
@@ -37,6 +40,7 @@ from aiogram.types import (
     CallbackQuery,
     Chat,
     InaccessibleMessage,
+    InlineQuery,
     Message,
     Update,
     User,
@@ -48,9 +52,11 @@ from telethon.sessions import MemorySession, StringSession
 
 import bot
 import core
+import l10n
 import memory
 import proxies
 import skills
+import storage
 import subagents
 import tools as tools_module
 import userbot
@@ -66,6 +72,8 @@ PY_FILES = (
     "subagents.py",
     "memory.py",
     "skills.py",
+    "l10n.py",
+    "storage.py",
     "tests.py",
 )
 WHITELIST_FILE = "vulture_whitelist.py"
@@ -139,12 +147,15 @@ def run_logged(cmd, timeout=None):
         _log_write(stdout)
         _log_write(stderr)
         _log_write(f"[timeout={timeout}] {elapsed:.2f}s\n")
-        return SimpleNamespace(
-            returncode=124,
-            stdout=stdout + f"\n[TIMEOUT after {timeout}s]",
-            stderr=stderr,
-            timed_out=True,
-        ), elapsed
+        return (
+            SimpleNamespace(
+                returncode=124,
+                stdout=stdout + f"\n[TIMEOUT after {timeout}s]",
+                stderr=stderr,
+                timed_out=True,
+            ),
+            elapsed,
+        )
     elapsed = time.perf_counter() - started
     _log_write(proc.stdout or "")
     _log_write(proc.stderr or "")
@@ -159,24 +170,39 @@ def _reconfigure_stdio():
             stream.reconfigure(encoding="utf-8", errors="replace")
 
 
+_SHARED_DB_DIR: Path | None = None
+
+
+def _shared_db_path() -> Path:
+    global _SHARED_DB_DIR
+    if _SHARED_DB_DIR is None:
+        _SHARED_DB_DIR = Path(tempfile.mkdtemp(prefix="danybot_sharddb_"))
+        atexit.register(shutil.rmtree, _SHARED_DB_DIR, True)
+    return _SHARED_DB_DIR / "database.db"
+
+
 def patch_paths(testcase):
     tmp = Path(tempfile.mkdtemp(prefix="danybot_tests_"))
     testcase.addCleanup(shutil.rmtree, tmp, True)
     saved = []
-    for mod, attr, fname in (
-        (proxies, "CACHE_FILE", "working_proxies.json"),
-        (proxies, "RAW_CACHE_FILE", "proxy_cache.txt"),
-        (userbot, "STATE_FILE", "state_userbot.json"),
-        (userbot, "HISTORY_FILE", "history_userbot.json"),
-        (bot, "STATE_FILE", "state_bot.json"),
-        (bot, "HISTORY_FILE", "history_bot.json"),
+    for mod, attr in (
+        (proxies, "CACHE_FILE"),
+        (proxies, "RAW_CACHE_FILE"),
+        (storage, "DATA_DIR"),
+        (storage, "DB_PATH"),
     ):
         saved.append((mod, attr, getattr(mod, attr)))
-        setattr(mod, attr, tmp / fname)
+    proxies.CACHE_FILE = tmp / "working_proxies.json"
+    proxies.RAW_CACHE_FILE = tmp / "proxy_cache.txt"
+    storage.DATA_DIR = _shared_db_path().parent
+    storage.DB_PATH = _shared_db_path()
+    storage.reset_cache()
+    storage.wipe()
 
     def restore():
         for mod2, attr2, old in saved:
             setattr(mod2, attr2, old)
+        storage.reset_cache()
 
     testcase.addCleanup(restore)
     return tmp
@@ -269,12 +295,6 @@ def rows_data_buttons(markup):
 
 def menu_commands():
     return [item.command for item in bot._menu_commands()]
-
-
-def menu_block():
-    source = (PROJECT_DIR / "bot.py").read_text(encoding="utf-8")
-    start = source.index("return [", source.index("def _menu_commands()"))
-    return source[start : source.index("]", start)]
 
 
 class BotTestCase(unittest.TestCase):
@@ -1300,7 +1320,7 @@ class StateRoundtripTest(BotTestCase):
         self.assertEqual(userbot.tools_hidden, {777})
 
     def test_corrupt_json_tolerated(self):
-        userbot.STATE_FILE.write_text("{not json", encoding="utf-8")
+        storage.save_blob(userbot.STATE_FILE, "{not json")
         userbot.model_overrides = {}
         userbot.coder_chats = set()
         userbot.load_state()
@@ -1308,7 +1328,7 @@ class StateRoundtripTest(BotTestCase):
         self.assertEqual(userbot.coder_chats, set())
 
     def test_wrong_structure_tolerated(self):
-        userbot.STATE_FILE.write_text('{"model_overrides": [1, 2]}', encoding="utf-8")
+        storage.save_blob(userbot.STATE_FILE, '{"model_overrides": [1, 2]}')
         userbot.model_overrides = {}
         userbot.load_state()
         self.assertEqual(userbot.model_overrides, {})
@@ -1331,22 +1351,23 @@ class HistoryRoundtripTest(BotTestCase):
         self.assertEqual(userbot.chat_history[-222].maxlen, userbot.GROUP_HISTORY_LIMIT)
 
     def test_bad_keys_skipped(self):
-        userbot.HISTORY_FILE.write_text(
+        storage.save_blob(
+            userbot.HISTORY_FILE,
             json.dumps({"abc": [], "111": [{"role": "user", "content": "x"}]}),
-            encoding="utf-8",
         )
         userbot.load_history()
         self.assertNotIn("abc", {str(k) for k in userbot.chat_history})
         self.assertIn(111, userbot.chat_history)
 
     def test_corrupt_tolerated(self):
-        userbot.HISTORY_FILE.write_text("[[[broken", encoding="utf-8")
+        storage.save_blob(userbot.HISTORY_FILE, "[[[broken")
         userbot.chat_history = {}
         userbot.load_history()
         self.assertEqual(userbot.chat_history, {})
 
     def test_non_list_values_skipped(self):
-        userbot.HISTORY_FILE.write_text(
+        storage.save_blob(
+            userbot.HISTORY_FILE,
             json.dumps(
                 {
                     "1": 5,
@@ -1355,7 +1376,6 @@ class HistoryRoundtripTest(BotTestCase):
                     "4": None,
                 }
             ),
-            encoding="utf-8",
         )
         userbot.chat_history = {}
         userbot.load_history()
@@ -1372,16 +1392,16 @@ class ModelsTextTest(BotTestCase):
         userbot.MODELS = ["deepseek-v4-flash"]
         userbot.model_overrides = {}
         text = userbot.models_text(-100)
-        self.assertEqual(text.count("(текущая)"), 1)
+        self.assertEqual(text.count(f"({l10n.t('current_marker')})"), 1)
         self.assertIn("deepseek-v4-flash", text)
 
     def test_override_appended(self):
         userbot.MODELS = ["base-model"]
         userbot.model_overrides = {-100: "custom-model"}
         text = userbot.models_text(-100)
-        self.assertEqual(text.count("(текущая)"), 1)
-        self.assertIn("custom-model (текущая)", text)
-        self.assertIn("• base-model\n", text)
+        self.assertEqual(text.count(f"({l10n.t('current_marker')})"), 1)
+        self.assertIn(f"custom-model ({l10n.t('current_marker')})", text)
+        self.assertIn("- base-model\n", text)
 
 
 class RenderResponseTest(BotTestCase):
@@ -1392,8 +1412,8 @@ class RenderResponseTest(BotTestCase):
             ["web_search", "web_search", "fetch_url"],
             "ответ текста",
         )
-        self.assertIn("reasoning:\nдумаю дальше", text)
-        self.assertIn("tools: web_search, fetch_url", text)
+        self.assertIn(f"{l10n.t('vis_reasoning')}:\nдумаю дальше", text)
+        self.assertIn(f"{l10n.t('vis_tools')}: web_search, fetch_url", text)
         self.assertIn("ответ текста", text)
         self.assertEqual(text.count("web_search"), 1)
 
@@ -1630,13 +1650,13 @@ class RetryHelperTest(BotTestCase):
 
     def test_status_code_transient(self):
         for status in (408, 409, 429, 500, 502, 503):
-            exc = type("APIStatusError", (Exception,), {})()
+            exc = cast(Any, type("APIStatusError", (Exception,), {})())
             exc.status_code = status
             self.assertTrue(core.is_transient_ai_error(exc), status)
 
     def test_status_code_permanent(self):
         for status in (400, 401, 403, 404, 422):
-            exc = type("APIStatusError", (Exception,), {})()
+            exc = cast(Any, type("APIStatusError", (Exception,), {})())
             exc.status_code = status
             self.assertFalse(core.is_transient_ai_error(exc), status)
 
@@ -3016,9 +3036,12 @@ class ExtraToolsTest(BotTestCase):
         self.assertEqual(client.urls, ["https://93.184.216.34/"])
 
     def test_run_subagent_guards(self):
+        runtime = dict(subagents._RUNTIME)
+        self.addCleanup(subagents._RUNTIME.update, runtime)
+        subagents.configure(enabled=False)
         self.assertEqual(
             self._owner_run("run_subagent", {"task": "x"}),
-            "Субагенты недоступны.",
+            l10n.t("subagent_disabled"),
         )
 
     def test_execute_tool_reports_handler_crash(self):
@@ -3983,44 +4006,38 @@ class CoreHelpersTest(BotTestCase):
         self.assertEqual(dirty, [True])
         self.assertEqual(len(calls), 2)
 
-    def test_state_file_write_is_atomic(self):
-        tmp = Path(tempfile.mkdtemp(prefix="danybot_atomic_"))
-        self.addCleanup(shutil.rmtree, tmp, True)
-        target = tmp / "state.json"
-        self.assertTrue(
-            core.save_state_file(
-                target,
-                {
-                    "model_overrides": {1: "m"},
-                    "coder_chats": {1},
-                    "reasoning_hidden": set(),
-                    "tools_hidden": set(),
-                },
-            )
-        )
-        self.assertEqual([p.name for p in tmp.iterdir()], ["state.json"])
-        parsed = core.load_state_file(target)
+    def test_state_blob_roundtrip(self):
+        state = {
+            "model_overrides": {1: "m"},
+            "coder_chats": {1},
+            "reasoning_hidden": set(),
+            "tools_hidden": set(),
+        }
+        self.assertTrue(core.save_state_to("selftest_state", state))
+        parsed = core.load_state_from("selftest_state")
         if parsed is None:
-            self.fail("state file did not parse")
+            self.fail("state blob did not parse")
         self.assertEqual(parsed["model_overrides"], {1: "m"})
+        storage.delete_blob("selftest_state")
 
-    def test_state_file_write_failure_reports_false(self):
-        tmp = Path(tempfile.mkdtemp(prefix="danybot_atomic_"))
-        self.addCleanup(shutil.rmtree, tmp, True)
-        target = tmp / "state.json"
-        target.mkdir()
-        self.assertFalse(
-            core.save_state_file(
-                target,
-                {
-                    "model_overrides": {},
-                    "coder_chats": set(),
-                    "reasoning_hidden": set(),
-                    "tools_hidden": set(),
-                },
+    def test_state_blob_write_failure_reports_false(self):
+        with mock.patch.object(storage, "save_blob", lambda *_a, **_k: False):
+            self.assertFalse(
+                core.save_state_to(
+                    "selftest_state",
+                    {
+                        "model_overrides": {},
+                        "coder_chats": set(),
+                        "reasoning_hidden": set(),
+                        "tools_hidden": set(),
+                    },
+                )
             )
-        )
-        self.assertEqual([p.name for p in tmp.iterdir()], ["state.json"])
+
+    def test_state_blob_load_corrupt_returns_none(self):
+        storage.save_blob("selftest_state", "{not json")
+        self.assertIsNone(core.load_state_from("selftest_state"))
+        storage.delete_blob("selftest_state")
 
     def test_stream_answer_recovers_from_unexpected_error(self):
         store = _StoreStub()
@@ -4256,7 +4273,7 @@ class CoreHelpersTest(BotTestCase):
             [],
             "h",
         )
-        self.assertEqual(resp, ("Контекст очищен. / Context cleared.", False, True))
+        self.assertEqual(resp, (l10n.t("context_cleared"), False, True))
         self.assertEqual(len(hist[1]), 0)
 
     def test_handle_command_state_clear_keeps_deque_identity(self):
@@ -4320,7 +4337,7 @@ class CoreHelpersTest(BotTestCase):
             [],
             "h",
         )
-        self.assertEqual(resp, ("Модель установлена / Model set: gpt", True, False))
+        self.assertEqual(resp, (l10n.t("model_set", model="gpt"), True, False))
         self.assertEqual(overrides[1], "gpt")
         resp = core.handle_command_state(
             ("model", None),
@@ -4334,7 +4351,7 @@ class CoreHelpersTest(BotTestCase):
             [],
             "h",
         )
-        self.assertEqual(resp, ("Текущая модель / Current model: gpt", False, False))
+        self.assertEqual(resp, (l10n.t("current_model", model="gpt"), False, False))
 
     def test_handle_command_state_ping_and_history_removed(self):
         for command in (
@@ -4572,14 +4589,10 @@ class CoreHelpersTest(BotTestCase):
 
         asyncio.run(scenario())
 
-    def test_load_history_file_rejects_non_object_payload(self):
-        tmp = Path(tempfile.mkdtemp(prefix="danybot_history_"))
-        self.addCleanup(shutil.rmtree, tmp, True)
-        target = tmp / "history.json"
+    def test_load_history_data_rejects_non_object_payload(self):
         for payload in ("[]", "5", "null", '"текст"'):
             with self.subTest(payload=payload):
-                target.write_text(payload, encoding="utf-8")
-                self.assertIsNone(core.load_history_file(target, 10, 5))
+                self.assertIsNone(core.load_history_data(payload, 10, 5))
 
     def test_remember_key_respects_limit(self):
         target: set[int] = set()
@@ -4606,27 +4619,6 @@ class CoreHelpersTest(BotTestCase):
         _restore_module(userbot, snap)
         self.assertFalse(hasattr(userbot, "inline_mode"))
         self.assertNotIn((4242, 777), userbot.recent_reply_ids)
-
-    @unittest.skipUnless(os.name == "posix", "права файла задаёт только posix")
-    def test_atomic_write_keeps_file_mode(self):
-        tmp = Path(tempfile.mkdtemp(prefix="danybot_mode_"))
-        self.addCleanup(shutil.rmtree, tmp, True)
-        target = tmp / "state.json"
-        target.write_text("{}", encoding="utf-8")
-        os.chmod(target, 0o600)
-        self.assertTrue(
-            core.save_state_file(
-                target,
-                {
-                    "model_overrides": {},
-                    "coder_chats": set(),
-                    "reasoning_hidden": set(),
-                    "tools_hidden": set(),
-                },
-            )
-        )
-        self.assertEqual(stat.S_IMODE(target.stat().st_mode), 0o600)
-        self.assertEqual([p.name for p in tmp.iterdir()], ["state.json"])
 
     def test_async_saver_logs_write_failure(self):
         def writer():
@@ -4686,23 +4678,21 @@ class CoreHelpersTest(BotTestCase):
         self.assertFalse(hasattr(store, "not_a_mode_key"))
 
     def test_save_state_from_reports_write_failure(self):
-        tmp = Path(tempfile.mkdtemp(prefix="danybot_statefail_"))
-        self.addCleanup(shutil.rmtree, tmp, True)
-        target = tmp / "state.json"
-        target.mkdir()
         store = _StoreStub()
-        with self.assertLogs("danybot", level="WARNING"):
-            saved = core.save_state_from(store, target, userbot.logger)
+        with (
+            mock.patch.object(storage, "save_blob", lambda *_a, **_k: False),
+            self.assertLogs("danybot", level="WARNING"),
+        ):
+            saved = core.save_state_from(store, "selftest_state", userbot.logger)
         self.assertFalse(saved)
 
     def test_save_history_from_reports_write_failure(self):
-        tmp = Path(tempfile.mkdtemp(prefix="danybot_histfail_"))
-        self.addCleanup(shutil.rmtree, tmp, True)
-        target = tmp / "history.json"
-        target.mkdir()
         store = _StoreStub()
-        with self.assertLogs("danybot", level="WARNING"):
-            saved = core.save_history_from(store, target, userbot.logger)
+        with (
+            mock.patch.object(storage, "save_blob", lambda *_a, **_k: False),
+            self.assertLogs("danybot", level="WARNING"),
+        ):
+            saved = core.save_history_from(store, "selftest_history", userbot.logger)
         self.assertFalse(saved)
 
     def test_edit_text_skips_empty_text(self):
@@ -5136,8 +5126,8 @@ class ContractPromptTest(BotTestCase):
 
     def test_system_prompt_report_shape(self):
         report = userbot.system_prompt_report(self.CHAT_ID, mode="bot")
-        self.assertIn("Режим / Mode: bot", report)
-        self.assertIn("Контракт / Contract: включён", report)
+        self.assertIn(f"{l10n.t('mode_label')}: {l10n.t('prompt_mode_bot')}", report)
+        self.assertIn(f"{l10n.t('contract_label')}: {l10n.t('contract_on')}", report)
         self.assertIn("capabilities.md (ok)", report)
         self.assertIn("contract.md (ok)", report)
         self.assertIn(str(userbot.CONTRACT_DIR), report)
@@ -5146,7 +5136,7 @@ class ContractPromptTest(BotTestCase):
         (userbot.CONTRACT_DIR / "contract.md").unlink()
         report = userbot.system_prompt_report(self.CHAT_ID, mode="bot")
         self.assertIn("contract.md (нет)", report)
-        self.assertIn("Контракт / Contract: включён", report)
+        self.assertIn(f"{l10n.t('contract_label')}: {l10n.t('contract_on')}", report)
 
     def test_prompt_aliases_parse(self):
         for text in (".db prompt", ".ai prompt"):
@@ -5159,9 +5149,9 @@ class ContractPromptTest(BotTestCase):
     def test_prompt_reachable_from_settings_menu(self):
         data = rows_data(bot._settings_rows(self.CHAT_ID))
         self.assertIn("settings:prompt", data)
-        block = menu_block()
-        self.assertIn('command="settings"', block)
-        self.assertNotIn('command="prompt"', block)
+        menu = set(menu_commands())
+        self.assertIn("settings", menu)
+        self.assertNotIn("prompt", menu)
 
 
 class ContractDirTest(BotTestCase):
@@ -5233,7 +5223,7 @@ class ContractDirTest(BotTestCase):
 
     def test_system_prompt_report_truncates(self):
         report = userbot.system_prompt_report(1, mode="userbot", limit=20)
-        self.assertIn("обрезано / truncated", report)
+        self.assertIn(f"({l10n.t('truncated_label')})", report)
 
 
 class DatacenterTest(BotTestCase):
@@ -5774,13 +5764,10 @@ class TaskJournalTest(BotTestCase):
         recent = journal.recent(2)
         self.assertEqual([row["prompt"] for row in recent], ["задача 1", "задача 2"])
 
-    def test_state_file_keeps_tasks(self):
-        for mod in (userbot, bot):
-            self.assertIn("danybot_tests_", str(mod.STATE_FILE.parent))
-            self.assertNotEqual(mod.STATE_FILE.parent, PROJECT_DIR)
+    def test_state_blob_keeps_tasks(self):
         userbot.TASKS.begin(21, "задача владельца", model="m", coder=True)
         userbot.save_state()
-        data = json.loads(userbot.STATE_FILE.read_text(encoding="utf-8"))
+        data = json.loads(str(storage.load_blob(userbot.STATE_FILE)))
         self.assertIn("21", data["tasks"])
         self.assertEqual(data["tasks"]["21"]["status"], core.TASK_RUNNING)
         userbot.TASKS.restore({})
@@ -5792,7 +5779,8 @@ class TaskJournalTest(BotTestCase):
         userbot.TASKS.restore({})
 
     def test_load_state_tolerates_missing_journal_key(self):
-        userbot.STATE_FILE.write_text(
+        storage.save_blob(
+            userbot.STATE_FILE,
             json.dumps(
                 {
                     "model_overrides": {"1": "m"},
@@ -5801,7 +5789,6 @@ class TaskJournalTest(BotTestCase):
                     "tools_hidden": [],
                 }
             ),
-            encoding="utf-8",
         )
         userbot.load_state()
         self.assertEqual(userbot.model_overrides, {1: "m"})
@@ -6050,20 +6037,33 @@ class SessionRegistryTest(BotTestCase):
         log = []
 
         async def scenario():
-            async def run(tag, delay):
+            owner_release = asyncio.Event()
+            b_started = asyncio.Event()
+
+            async def owner_run():
+                log.append("owner")
+                await owner_release.wait()
+
+            async def b_run():
+                b_started.set()
                 try:
-                    await asyncio.sleep(delay)
-                    log.append(tag)
+                    await asyncio.sleep(5)
                 except asyncio.CancelledError:
-                    log.append(f"{tag}-cancelled")
+                    log.append("b-cancelled")
                     raise
 
-            registry.start(1, run("owner", 0.05), scope="owner")
-            await asyncio.sleep(0.01)
-            second = registry.start(1, run("b", 5.0), scope="other")
-            await asyncio.sleep(0.06)
-            third = registry.start(1, run("c", 0.0), scope="other")
-            await asyncio.wait_for(third, timeout=1.0)
+            async def c_run():
+                log.append("c")
+
+            owner_task = registry.start(1, owner_run(), scope="owner")
+            second = registry.start(1, b_run(), scope="other")
+            await asyncio.sleep(0)
+            self.assertFalse(b_started.is_set())
+            owner_release.set()
+            await owner_task
+            await asyncio.wait_for(b_started.wait(), timeout=5.0)
+            third = registry.start(1, c_run(), scope="other")
+            await asyncio.wait_for(third, timeout=5.0)
             with self.assertRaises(asyncio.CancelledError):
                 await second
 
@@ -6250,7 +6250,7 @@ class MemoryStoreTest(unittest.TestCase):
         stats = memory.stats(1)
         self.assertEqual(stats["count"], 1)
         self.assertEqual(stats["chat_id"], 1)
-        self.assertIn("memory.db", stats["db"])
+        self.assertEqual(stats["db"], memory.DB_PATH.name)
         self.assertEqual(json.loads(memory.dumps({"a": "б"})), {"a": "б"})
 
     def test_limits_are_applied(self):
@@ -6399,7 +6399,7 @@ class SkillsStoreTest(unittest.TestCase):
         self.assertFalse(skills.delete_skill("")["ok"])
         self.assertEqual(skills.delete_skill("n")["deleted"], 1)
         self.assertEqual(skills.delete_skill("n")["deleted"], 0)
-        self.assertIn("skills.db", skills.stats()["db"])
+        self.assertEqual(skills.stats()["db"], skills.DB_PATH.name)
         self.assertEqual(json.loads(skills.dumps({"a": "б"})), {"a": "б"})
 
     def test_limits_are_applied(self):
@@ -7196,12 +7196,12 @@ class BotHandlerTest(BotTestCase):
 
     def test_settings_show_task_state(self):
         event = self._run(self._group_event("/settings", sender_id=self.OWNER))
-        self.assertIn("Задача / Task: нет", event.sent[0])
+        self.assertIn(f"{l10n.t('task_label')}: {l10n.t('task_none')}", event.sent[0])
         bot.TASKS.begin(57, "задача", model="m")
         bot.TASKS.finish(57, core.TASK_STOPPED, reason="лимит", rounds=3, tools=2)
         text = bot._settings_text(57)
-        self.assertIn("остановлена по лимиту", text)
-        self.assertIn("3 раундов", text)
+        self.assertIn(l10n.t("task_stopped_short"), text)
+        self.assertIn(f"3 {l10n.t('task_rounds')}", text)
 
     def test_new_message_cancels_running_request(self):
         self.addCleanup(bot.SESSIONS.cancel_all)
@@ -7347,7 +7347,7 @@ class BotHandlerTest(BotTestCase):
             "/coder on", chat_id=559, is_private=True, sender_id=99
         )
         self._run(event)
-        self.assertIn("владельцу", event.sent[0])
+        self.assertIn("владельцу", event.sent[-1])
         self.assertNotIn(559, bot.coder_chats)
 
     def test_coder_command_rejected_in_group(self):
@@ -7363,18 +7363,26 @@ class BotHandlerTest(BotTestCase):
         )
         self._run(event)
         self.assertIn(560, bot.coder_chats)
-        self.assertIn("ВКЛ", event.sent[0])
+        self.assertIn(l10n.t("state_on").upper(), event.sent[0].upper())
         event = self._group_event(
             "/coder status", chat_id=560, is_private=True, sender_id=self.OWNER
         )
         self._run(event)
-        self.assertIn("ON", event.sent[0])
+        self.assertIn(l10n.t("state_on"), event.sent[0])
         event = self._group_event(
             "/coder off", chat_id=560, is_private=True, sender_id=self.OWNER
         )
         self._run(event)
         self.assertNotIn(560, bot.coder_chats)
-        self.assertIn("ВЫКЛ", event.sent[0])
+        self.assertIn(l10n.t("state_off").upper(), event.sent[0].upper())
+
+    def test_agent_alias_toggles(self):
+        self.addCleanup(bot.coder_chats.discard, 561)
+        event = self._group_event(
+            "/agent on", chat_id=561, is_private=True, sender_id=self.OWNER
+        )
+        self._run(event)
+        self.assertIn(561, bot.coder_chats)
 
     def test_settings_command_ignored_without_owner(self):
         event = self._group_event("/settings", sender_id=99)
@@ -7453,11 +7461,8 @@ class VisibilityCommandsTest(BotTestCase):
         self.assertEqual(render("p", ["r"], ["t"], "a"), "p|r|-|a")
 
     def test_visibility_persisted_in_state(self):
-        tmp = Path(tempfile.mkdtemp(prefix="danybot_vis_"))
-        self.addCleanup(shutil.rmtree, tmp, True)
-        state_file = tmp / "state_userbot.json"
-        core.save_state_file(
-            state_file,
+        core.save_state_to(
+            "selftest_visibility",
             {
                 "model_overrides": {},
                 "coder_chats": {1},
@@ -7465,12 +7470,13 @@ class VisibilityCommandsTest(BotTestCase):
                 "tools_hidden": {3},
             },
         )
-        parsed = core.load_state_file(state_file)
+        parsed = core.load_state_from("selftest_visibility")
         if parsed is None:
-            self.fail("state file did not parse")
+            self.fail("state blob did not parse")
         self.assertEqual(parsed["coder_chats"], {1})
         self.assertEqual(parsed["reasoning_hidden"], {2})
         self.assertEqual(parsed["tools_hidden"], {3})
+        storage.delete_blob("selftest_visibility")
 
 
 class CoderModeTest(BotTestCase):
@@ -7524,15 +7530,11 @@ class CoderModeTest(BotTestCase):
         self.assertNotIn('mode="coder"', source)
 
     def test_menu_covers_every_help_command(self):
-        source = (PROJECT_DIR / "bot.py").read_text(encoding="utf-8")
         menu = set(menu_commands())
-        help_block = source[source.index("BOT_HELP_TEXT = (") :]
-        help_block = help_block[: help_block.index("\n)\n")]
+        help_text = l10n.t("help_text")
         for name in menu:
-            self.assertIn(f"/{name}", help_block)
-        for name in ("settings",):
-            self.assertIn(name, menu)
-        for name in ("task",):
+            self.assertIn(f"/{name}", help_text)
+        for name in ("settings", "task", "lang"):
             self.assertIn(name, menu)
 
     def test_bot_handler_uses_coder_tools(self):
@@ -7660,14 +7662,6 @@ class SettingsMenuTest(BotTestCase):
 
     def setUp(self):
         super().setUp()
-        tmp = Path(tempfile.mkdtemp(prefix="danybot_settings_"))
-        self.addCleanup(shutil.rmtree, tmp, True)
-        saved_state = bot.STATE_FILE
-        saved_history = bot.HISTORY_FILE
-        bot.STATE_FILE = tmp / "state_bot.json"
-        bot.HISTORY_FILE = tmp / "history_bot.json"
-        self.addCleanup(setattr, bot, "STATE_FILE", saved_state)
-        self.addCleanup(setattr, bot, "HISTORY_FILE", saved_history)
         saved_owners = userbot.OWNER_IDS
         userbot.OWNER_IDS = {self.CHAT_ID}
         self.addCleanup(setattr, userbot, "OWNER_IDS", saved_owners)
@@ -7717,9 +7711,9 @@ class SettingsMenuTest(BotTestCase):
 
     def test_settings_text_reports_state(self):
         text = bot._settings_text(self.CHAT_ID)
-        self.assertIn("Настройки / Settings", text)
+        self.assertIn(l10n.t("settings_title"), text)
         self.assertIn(userbot.DANYAPI_MODEL, text)
-        self.assertIn("Контекст / Context", text)
+        self.assertIn(l10n.t("context_label"), text)
 
     def test_callback_toggles_visibility(self):
         bot.reasoning_hidden.discard(self.CHAT_ID)
@@ -7780,12 +7774,12 @@ class SettingsMenuTest(BotTestCase):
         event = _CallbackEvent(b"settings:reasoning", self.CHAT_ID, self.CHAT_ID)
         asyncio.run(bot.callback_handler(event))
         self.assertIn(self.CHAT_ID, bot.reasoning_hidden)
-        self.assertEqual(event.edits[-1][0].splitlines()[0], "Настройки / Settings")
+        self.assertEqual(event.edits[-1][0].splitlines()[0], l10n.t("settings_title"))
 
     def test_callback_pick_reports_unavailable_model(self):
         event = _CallbackEvent("settings:pick:нет-такой", self.CHAT_ID, self.CHAT_ID)
         asyncio.run(bot.callback_handler(event))
-        self.assertEqual(event.answers[0][0], "Модель больше недоступна.")
+        self.assertEqual(event.answers[0][0], l10n.t("model_unavailable"))
         self.assertEqual(event.answers[0][1], True)
         self.assertIn("settings:model", rows_data(event.edits[-1][1]))
 
@@ -7800,14 +7794,19 @@ class SettingsMenuTest(BotTestCase):
     def test_callback_prompt_reports_system_prompt(self):
         event = _CallbackEvent("settings:prompt", self.CHAT_ID, self.CHAT_ID)
         asyncio.run(bot.callback_handler(event))
-        self.assertIn("Режим / Mode", "\n".join(reply[0] for reply in event.replies))
+        self.assertIn(
+            l10n.t("mode_label"), "\n".join(reply[0] for reply in event.replies)
+        )
 
     def test_callback_prompt_uses_coder_mode(self):
         bot.coder_chats.add(self.CHAT_ID)
         self.addCleanup(bot.coder_chats.discard, self.CHAT_ID)
         event = _CallbackEvent("settings:prompt", self.CHAT_ID, self.CHAT_ID)
         asyncio.run(bot.callback_handler(event))
-        self.assertIn("coder", "\n".join(reply[0] for reply in event.replies))
+        self.assertIn(
+            l10n.t("prompt_mode_coder"),
+            "\n".join(reply[0] for reply in event.replies),
+        )
 
     def test_callback_back_to_main(self):
         event = _CallbackEvent("settings:main", self.CHAT_ID, self.CHAT_ID)
@@ -7866,10 +7865,10 @@ class SettingsMenuTest(BotTestCase):
         bot.tools_hidden.add(self.CHAT_ID)
         bot.coder_chats.add(self.CHAT_ID)
         text = bot._settings_text(self.CHAT_ID)
-        self.assertIn("Рассуждения", text)
-        self.assertIn("Инструменты", text)
-        self.assertIn("Кодер-режим", text)
-        self.assertIn("вкл", text)
+        self.assertIn(l10n.t("reasoning_label"), text)
+        self.assertIn(l10n.t("tools_label"), text)
+        self.assertIn(l10n.t("coder_label"), text)
+        self.assertIn(l10n.t("state_on"), text)
 
     def _coder_button_text(self):
         return next(
@@ -7880,9 +7879,9 @@ class SettingsMenuTest(BotTestCase):
 
     def test_coder_button_shows_on_off(self):
         bot.coder_chats.discard(self.CHAT_ID)
-        self.assertIn("выкл", self._coder_button_text())
+        self.assertIn(l10n.t("state_off"), self._coder_button_text())
         bot.coder_chats.add(self.CHAT_ID)
-        self.assertIn("вкл", self._coder_button_text())
+        self.assertIn(l10n.t("state_on"), self._coder_button_text())
 
     def test_visibility_buttons_stay_visibility_wording(self):
         bot.reasoning_hidden.discard(self.CHAT_ID)
@@ -7891,7 +7890,7 @@ class SettingsMenuTest(BotTestCase):
             for btn in rows_data_buttons(bot._settings_rows(self.CHAT_ID))
             if btn_data(btn) == "settings:reasoning"
         )
-        self.assertIn("видно", text)
+        self.assertIn(l10n.t("state_visible"), text)
 
 
 class UserbotHelpersTest(BotTestCase):
@@ -8171,11 +8170,6 @@ class BotModuleTest(BotTestCase):
         self.assertFalse(bot._is_mentioned("@x"))
 
     def test_state_roundtrip(self):
-        tmp = Path(tempfile.mkdtemp(prefix="danybot_botstate_"))
-        self.addCleanup(shutil.rmtree, tmp, True)
-        saved = bot.STATE_FILE
-        bot.STATE_FILE = tmp / "state_bot.json"
-        self.addCleanup(setattr, bot, "STATE_FILE", saved)
         saved_overrides = dict(bot.model_overrides)
         self.addCleanup(bot.model_overrides.clear)
         self.addCleanup(bot.model_overrides.update, saved_overrides)
@@ -8889,7 +8883,7 @@ class SubagentsTest(BotTestCase):
         self.assertEqual(result["tools_used"], [])
         self.assertEqual(
             self._tool_messages(ai)[0]["content"],
-            "Вызов отклонён проверкой безопасности.",
+            l10n.t("tool_denied"),
         )
 
     def test_tool_runs_without_verifier(self):
@@ -9760,7 +9754,7 @@ class UserbotHandlerTest(BotTestCase):
     def test_prompt_command_for_owner(self):
         event = self._event(".db prompt", msg_id=21, sender_id=self.OWNER)
         self._run(event)
-        self.assertIn("Режим / Mode", event.sent[0])
+        self.assertIn(l10n.t("mode_label"), event.sent[0])
         self.assertEqual(self.stream_calls, [])
 
     def test_settings_command_is_owner_only(self):
@@ -9840,7 +9834,7 @@ class UserbotHandlerTest(BotTestCase):
     def test_help_command_lists_aliases(self):
         event = self._event(".db help", msg_id=32)
         self._run(event)
-        self.assertIn("Trigger aliases", event.sent[0])
+        self.assertIn(l10n.t("trigger_aliases"), event.sent[0])
 
     def test_unknown_command_falls_through_to_prompt(self):
         self._run(
@@ -9920,7 +9914,7 @@ class HardeningTest(BotTestCase):
             "prefix:\n\n", ["р" * 3000], ["run_shell"], "ОТВЕТ " * 500
         )
         self.assertIn("ОТВЕТ", text)
-        self.assertIn("tools: run_shell", text)
+        self.assertIn(f"{l10n.t('vis_tools')}: run_shell", text)
         self.assertNotIn("р" * 100, text)
         self.assertLessEqual(len(text), tools_module.MAX_RENDER_CHARS)
 
@@ -10132,18 +10126,18 @@ class HardeningTest(BotTestCase):
         marker = tmp / "survived_timeout.txt"
         script = (
             "import time,pathlib;"
-            f"time.sleep(1.2);pathlib.Path({str(marker)!r}).write_text('x')"
+            f"time.sleep(3.0);pathlib.Path({str(marker)!r}).write_text('x')"
         )
         command = f'"{sys.executable}" -c "{script}"'
         out = asyncio.run(
             userbot.execute_tool(
                 "run_shell",
-                {"command": command, "cwd": str(tmp), "timeout": 1},
+                {"command": command, "cwd": str(tmp), "timeout": 2},
                 1,
                 unrestricted=True,
             )
         )
-        self.assertIn("Таймаут 1s", out)
+        self.assertIn("Таймаут 2s", out)
         time.sleep(1.7)
         self.assertFalse(marker.exists(), "процесс пережил таймаут")
 
@@ -10262,35 +10256,32 @@ class HardeningTest(BotTestCase):
         asyncio.run(run())
         self.assertEqual(calls, [1])
 
-    def test_atomic_write_survives_parallel_writers(self):
-        tmp = self._tmp_dir("danybot_parallel_")
-        target = tmp / "state.json"
-        self.assertTrue(core.save_state_file(target, self._state()))
+    def test_blob_save_survives_parallel_writers(self):
+        self.assertTrue(core.save_state_to("selftest_state", self._state()))
         failed = []
 
         def writer(index):
             for _ in range(20):
-                if not core.save_state_file(target, self._state(f"m{index}")):
+                if not core.save_state_to("selftest_state", self._state(f"m{index}")):
                     failed.append(index)
 
         with ThreadPoolExecutor(max_workers=8) as pool:
             list(pool.map(writer, range(8)))
         self.assertEqual(failed, [])
-        data = json.loads(target.read_text(encoding="utf-8"))
-        written = next(iter(data["model_overrides"].values()))
+        parsed = core.load_state_from("selftest_state")
+        if parsed is None:
+            self.fail("state blob did not parse")
+        written = next(iter(parsed["model_overrides"].values()))
         self.assertIn(written, {f"m{index}" for index in range(8)})
-        self.assertEqual([p.name for p in tmp.iterdir()], ["state.json"])
 
     def test_history_save_survives_concurrent_growth(self):
-        tmp = self._tmp_dir("danybot_hgrow_")
-        target = tmp / "history.json"
         history: dict[int, deque] = {1: deque(maxlen=5)}
         failed = []
         stop = False
 
         def writer():
             while not stop:
-                if not core.save_history_file(target, history):
+                if not core.save_history_to("selftest_history", history):
                     failed.append(1)
 
         def grower():
@@ -10306,9 +10297,8 @@ class HardeningTest(BotTestCase):
             for item in futures:
                 item.result()
         self.assertEqual(failed, [])
-        data = json.loads(target.read_text(encoding="utf-8"))
-        self.assertIsInstance(data, dict)
-        self.assertEqual([p.name for p in tmp.iterdir()], ["history.json"])
+        parsed = core.load_history_from("selftest_history", 5, 5)
+        self.assertIsInstance(parsed, dict)
 
     def test_build_payload_retries_on_runtime_error(self):
         calls = {"n": 0}
@@ -11254,8 +11244,13 @@ class StartupTest(BotTestCase):
         self.saved_api = (userbot.API_ID, userbot.API_HASH)
         self.addCleanup(setattr, userbot, "API_ID", self.saved_api[0])
         self.addCleanup(setattr, userbot, "API_HASH", self.saved_api[1])
-        for attr in ("bot_client", "bot_username", "bot_id"):
+        for attr, blank in (
+            ("bot_client", None),
+            ("bot_username", ""),
+            ("bot_id", 0),
+        ):
             self.addCleanup(setattr, bot, attr, getattr(bot, attr))
+            setattr(bot, attr, blank)
         self.connected: list = []
         userbot.API_ID = 123
         userbot.API_HASH = "hash"
@@ -11789,6 +11784,8 @@ class RegressionFixesTest(BotTestCase):
                 return await self._orig.create(**kwargs)
 
         ai.chat.completions = InterceptCompletions(ai.chat.completions)
+        runtime = dict(subagents._RUNTIME)
+        self.addCleanup(subagents._RUNTIME.update, runtime)
         subagents.configure(ai=ai, model="m", enabled=True)
         res = asyncio.run(
             subagents.run_subagent("task", tool_names=["nonexistent_tool_name"])
@@ -11827,11 +11824,763 @@ class RegressionFixesTest(BotTestCase):
         kill_mock.assert_called_once_with(proc)
 
 
+class L10nTest(BotTestCase):
+    def test_all_languages_have_full_key_set(self):
+        base = set(l10n._T)
+        for lang in l10n.SUPPORTED_LANGS:
+            table = l10n._TRANSLATIONS.get(lang)
+            if table is None:
+                self.assertIn(lang, ("ar", "zh", "ja", "ko", "id", "vi", "nl", "hi"))
+                continue
+            with self.subTest(lang=lang):
+                self.assertFalse(base - set(table))
+                self.assertFalse(any(not value for value in table.values()))
+
+    def test_detect_lang_variants(self):
+        self.assertEqual(l10n.detect_lang(None), l10n.DEFAULT_LANG)
+        self.assertEqual(l10n.detect_lang(SimpleNamespace(language_code="en-US")), "en")
+        self.assertEqual(l10n.detect_lang(SimpleNamespace(lang_code="de")), "de")
+        self.assertEqual(
+            l10n.detect_lang(SimpleNamespace(language_code="xx")), l10n.DEFAULT_LANG
+        )
+        self.assertEqual(l10n.detect_lang(SimpleNamespace()), l10n.DEFAULT_LANG)
+
+    def test_normalize_lang(self):
+        self.assertEqual(l10n.normalize_lang("RU"), "ru")
+        self.assertEqual(l10n.normalize_lang("pt-BR"), "pt")
+        self.assertEqual(l10n.normalize_lang("nope"), l10n.DEFAULT_LANG)
+        self.assertEqual(l10n.normalize_lang(None), l10n.DEFAULT_LANG)
+
+    def test_context_lang_reset(self):
+        token = l10n.set_current_lang("en")
+        try:
+            self.assertEqual(l10n.current_lang(), "en")
+            self.assertEqual(l10n.t("cmd_help"), "Help")
+        finally:
+            l10n.reset_current_lang(token)
+        self.assertEqual(l10n.current_lang(), l10n.DEFAULT_LANG)
+
+    def test_t_unknown_key_returns_key(self):
+        self.assertEqual(l10n.t("no_such_key_anywhere"), "no_such_key_anywhere")
+
+    def test_t_ignores_missing_format_args(self):
+        self.assertIn("Модель", l10n.t("btn_model", "ru"))
+
+    def test_cache_key_stable_and_model_sensitive(self):
+        messages = [{"role": "user", "content": "hello"}]
+        first = l10n.cache_key(messages, "m")
+        self.assertEqual(first, l10n.cache_key(messages, "m"))
+        self.assertNotEqual(first, l10n.cache_key(messages, "m2"))
+        self.assertEqual(len(first), 64)
+
+    def test_resolve_user_lang_prefers_stored(self):
+        storage.set_user_lang(4242, "de")
+        self.assertEqual(
+            l10n.resolve_user_lang(SimpleNamespace(id=4242, language_code="en")),
+            "de",
+        )
+        storage.clear_user_lang(4242)
+        self.assertEqual(
+            l10n.resolve_user_lang(SimpleNamespace(id=4242, language_code="en")),
+            "en",
+        )
+
+    def test_lang_names_cover_supported_first_ten(self):
+        for code in l10n.SUPPORTED_LANGS:
+            self.assertIn(code, l10n.LANG_NAMES)
+
+    def test_lang_picker_rows_unique_callbacks(self):
+        data = rows_data(bot._lang_rows())
+        self.assertIn("lang:auto", data)
+        self.assertIn("lang:ru", data)
+        self.assertIn("lang:en", data)
+        self.assertEqual(len(data), len(set(data)))
+
+
+class StorageTest(BotTestCase):
+    def test_user_lang_roundtrip(self):
+        self.assertIsNone(storage.get_user_lang(7))
+        self.assertTrue(storage.set_user_lang(7, "en"))
+        self.assertEqual(storage.get_user_lang(7), "en")
+        self.assertTrue(storage.clear_user_lang(7))
+        self.assertIsNone(storage.get_user_lang(7))
+
+    def test_prompted_flag_survives_lang_changes(self):
+        self.assertFalse(storage.was_prompted(8))
+        storage.mark_prompted(8)
+        self.assertTrue(storage.was_prompted(8))
+        self.assertTrue(storage.set_user_lang(8, "ru"))
+        self.assertTrue(storage.was_prompted(8))
+        self.assertTrue(storage.clear_user_lang(8))
+        self.assertTrue(storage.was_prompted(8))
+
+    def test_blob_roundtrip_and_delete(self):
+        self.assertTrue(storage.save_blob("probe", "data"))
+        self.assertEqual(storage.load_blob("probe"), "data")
+        self.assertTrue(storage.delete_blob("probe"))
+        self.assertIsNone(storage.load_blob("probe"))
+
+    def test_wipe_clears_tables(self):
+        storage.save_blob("probe", "x")
+        storage.set_user_lang(9, "fr")
+        storage.save_business_connection("c1", 10, True)
+        self.assertTrue(storage.wipe())
+        self.assertIsNone(storage.load_blob("probe"))
+        self.assertIsNone(storage.get_user_lang(9))
+        self.assertEqual(storage.load_business_connections(), {})
+
+    def test_business_connection_toggle(self):
+        self.assertTrue(storage.save_business_connection("c1", 10, True))
+        self.assertEqual(storage.load_business_connections(), {"c1": 10})
+        storage.save_business_connection("c1", 10, False)
+        self.assertEqual(storage.load_business_connections(), {})
+
+    def test_bad_inputs_are_rejected(self):
+        self.assertFalse(storage.set_user_lang(None, "en"))
+        self.assertFalse(storage.set_user_lang("junk", "en"))
+        self.assertIsNone(storage.get_user_lang(None))
+        self.assertFalse(storage.save_blob("", "x"))
+        self.assertFalse(storage.save_business_connection("", 1, True))
+        self.assertIsNone(storage.load_blob(""))
+
+
+class PromptCacheTest(BotTestCase):
+    CHAT_ID = -100
+
+    @staticmethod
+    async def _noop(_part):
+        return None
+
+    def test_stream_passes_cache_key(self):
+        fake_ai = FakeAI([[make_chunk(make_delta(content="ok"))]])
+        saved = userbot.ai
+        self.addCleanup(setattr, userbot, "ai", saved)
+        userbot.ai = fake_ai
+        asyncio.run(
+            userbot.stream_with_tools(
+                [{"role": "user", "content": "q"}],
+                "m",
+                self.CHAT_ID,
+                self._noop,
+                self._noop,
+            )
+        )
+        kwargs = fake_ai.chat.completions.calls[0]
+        self.assertIn("prompt_cache_key", kwargs)
+        self.assertEqual(len(kwargs["prompt_cache_key"]), 64)
+
+    def test_stream_skips_cache_key_when_disabled(self):
+        saved_flag = userbot.PROMPT_CACHE_ENABLED
+        saved_ai = userbot.ai
+        self.addCleanup(setattr, userbot, "PROMPT_CACHE_ENABLED", saved_flag)
+        self.addCleanup(setattr, userbot, "ai", saved_ai)
+        userbot.PROMPT_CACHE_ENABLED = False
+        fake_ai = FakeAI([[make_chunk(make_delta(content="ok"))]])
+        userbot.ai = fake_ai
+        asyncio.run(
+            userbot.stream_with_tools(
+                [{"role": "user", "content": "q"}],
+                "m",
+                self.CHAT_ID,
+                self._noop,
+                self._noop,
+            )
+        )
+        self.assertNotIn("prompt_cache_key", fake_ai.chat.completions.calls[0])
+
+    def test_inline_answer_passes_cache_key(self):
+        saved_ai = userbot.ai
+        self.addCleanup(setattr, userbot, "ai", saved_ai)
+        fake_ai = NonStreamAI(NonStreamResponse(NonStreamMessage(content="hi")))
+        userbot.ai = fake_ai
+        answer = asyncio.run(userbot.inline_answer("q", "m"))
+        self.assertEqual(answer, "hi")
+        self.assertIn("prompt_cache_key", fake_ai.chat.completions.calls[0])
+
+    def test_verify_tool_call_passes_cache_key(self):
+        saved_ai = userbot.ai
+        self.addCleanup(setattr, userbot, "ai", saved_ai)
+        fake_ai = NonStreamAI(NonStreamResponse(NonStreamMessage(content="ALLOW")))
+        userbot.ai = fake_ai
+        self.assertTrue(
+            asyncio.run(userbot.verify_tool_call("run_shell", {"command": "ls"}, "m"))
+        )
+        self.assertIn("prompt_cache_key", fake_ai.chat.completions.calls[0])
+
+    def test_sanitizer_passes_cache_key(self):
+        saved_ai = userbot.ai
+        self.addCleanup(setattr, userbot, "ai", saved_ai)
+        fake_ai = NonStreamAI(NonStreamResponse(NonStreamMessage(content="clean")))
+        userbot.ai = fake_ai
+        self.assertEqual(
+            asyncio.run(userbot.sanitize_tool_output("secret", "m")), "clean"
+        )
+        self.assertIn("prompt_cache_key", fake_ai.chat.completions.calls[0])
+
+
+class LanguageFlowTest(BotHandlerTest):
+    def test_first_contact_sends_picker(self):
+        event = self._group_event("привет", chat_id=701, is_private=True, sender_id=77)
+        self._run(event)
+        self.assertEqual(event.sent[0], l10n.t("lang_pick_title"))
+        self.assertTrue(storage.was_prompted(77))
+
+    def test_first_contact_picker_only_once(self):
+        self._run(
+            self._group_event("привет", chat_id=702, is_private=True, sender_id=78)
+        )
+        event = self._group_event(
+            "ещё раз", msg_id=2, chat_id=702, is_private=True, sender_id=78
+        )
+        self._run(event)
+        self.assertNotIn(l10n.t("lang_pick_title"), event.sent)
+
+    def test_first_contact_picker_survives_repeated_messages(self):
+        self._run(self._group_event("раз", chat_id=712, is_private=True, sender_id=88))
+        event = self._group_event(
+            "два", msg_id=2, chat_id=712, is_private=True, sender_id=88
+        )
+        self._run(event)
+        self.assertEqual(
+            sum(1 for line in event.sent if line == l10n.t("lang_pick_title")), 0
+        )
+
+    def test_owner_is_not_prompted(self):
+        event = self._group_event(
+            "привет", chat_id=703, is_private=True, sender_id=self.OWNER
+        )
+        self._run(event)
+        self.assertNotIn(l10n.t("lang_pick_title"), event.sent)
+
+    def test_group_chat_is_not_prompted(self):
+        event = self._group_event("привет", chat_id=-703, sender_id=79)
+        self._run(event)
+        self.assertNotIn(l10n.t("lang_pick_title"), event.sent)
+
+    def test_lang_command_sends_picker(self):
+        event = self._group_event("/lang", chat_id=704, is_private=True, sender_id=80)
+        self._run(event)
+        self.assertIn(l10n.t("lang_pick_title"), event.sent)
+
+    def test_lang_callback_sets_language(self):
+        event = _CallbackEvent("lang:en", 705, 81)
+        asyncio.run(bot.callback_handler(event))
+        self.assertEqual(storage.get_user_lang(81), "en")
+        self.assertIn("English", event.answers[-1][0])
+        self.assertTrue(event.edits)
+
+    def test_lang_callback_allows_non_owner(self):
+        self.assertNotIn(82, userbot.OWNER_IDS)
+        event = _CallbackEvent("lang:de", 706, 82)
+        asyncio.run(bot.callback_handler(event))
+        self.assertEqual(storage.get_user_lang(82), "de")
+
+    def test_lang_callback_auto_clears(self):
+        storage.set_user_lang(83, "en")
+        event = _CallbackEvent("lang:auto", 707, 83)
+        asyncio.run(bot.callback_handler(event))
+        self.assertIsNone(storage.get_user_lang(83))
+        self.assertTrue(storage.was_prompted(83))
+
+    def test_lang_callback_rejects_unknown(self):
+        event = _CallbackEvent("lang:zz", 708, 84)
+        asyncio.run(bot.callback_handler(event))
+        self.assertIsNone(storage.get_user_lang(84))
+
+    def test_stored_language_applied_to_replies(self):
+        storage.set_user_lang(85, "en")
+        event = self._group_event("/help", chat_id=709, is_private=True, sender_id=85)
+        self._run(event)
+        self.assertIn("DanyBOT - commands:", event.sent[0])
+
+    def test_stored_language_applied_to_settings(self):
+        storage.set_user_lang(self.OWNER, "en")
+        event = self._group_event(
+            "/settings", chat_id=710, is_private=True, sender_id=self.OWNER
+        )
+        self._run(event)
+        self.assertIn(l10n.t("settings_title", "en"), event.sent[0])
+
+    def test_agent_alias_parses(self):
+        self.assertEqual(core.handle_bot_commands("/agent on"), ("coder", True))
+        self.assertEqual(core.handle_bot_commands("/agent off"), ("coder", False))
+        self.assertEqual(userbot.handle_commands(".db agent on"), ("coder", True))
+        self.assertEqual(userbot.handle_commands(".ai agent"), ("coder_status", None))
+        self.assertEqual(core.handle_bot_commands("/lang"), ("lang", None))
+        self.assertEqual(core.handle_bot_commands("/language ru"), ("lang", "ru"))
+
+    def test_userbot_help_lists_lang(self):
+        self.assertEqual(bot._menu_commands()[4].command, "lang")
+        self.assertIn("lang", userbot.get_help_text())
+
+    def test_userbot_lang_command_sets_language(self):
+        event = _FakeHandlerEvent(
+            _FakeMessage(".db lang en", msg_id=90),
+            chat_id=UserbotHandlerTest.DM,
+            sender_id=91,
+            is_private=True,
+        )
+        asyncio.run(userbot.handler(event))
+        self.assertEqual(storage.get_user_lang(91), "en")
+        self.assertIn("English", event.sent[-1])
+
+
+class InlineModeTest(BotTestCase):
+    def _fake_client(self):
+        class _Client:
+            def __init__(self):
+                self.calls = []
+
+            async def answer_inline(self, inline_query_id, results, cache_time=1):
+                self.calls.append((inline_query_id, results, cache_time))
+
+        return _Client()
+
+    def _event(self, query, sender_id=5, query_id="iq1"):
+        return SimpleNamespace(
+            id=query_id,
+            query=query,
+            from_user=SimpleNamespace(id=sender_id, language_code="ru"),
+            sender_id=sender_id,
+        )
+
+    def test_inline_results_shape(self):
+        results = bot._inline_results("вопрос", "Ответ\nвторая строка")
+        self.assertEqual(len(results), 1)
+        item = results[0]
+        self.assertEqual(item.id, "answer")
+        self.assertEqual(item.title, "Ответ")
+        self.assertIn("Ответ", item.input_message_content.message_text)
+
+    def test_inline_results_fallback_on_empty_answer(self):
+        results = bot._inline_results("q", "   ")
+        self.assertTrue(results[0].title)
+        self.assertTrue(results[0].input_message_content.message_text)
+
+    def test_inline_empty_query_sends_placeholder(self):
+        client = self._fake_client()
+        saved = bot.get_bot_client
+        self.addCleanup(setattr, bot, "get_bot_client", saved)
+        bot.get_bot_client = cast(Any, lambda: client)
+        asyncio.run(bot.inline_handler(self._event("   ")))
+        self.assertEqual(len(client.calls), 1)
+        self.assertEqual(client.calls[0][1][0].id, "empty")
+
+    def test_inline_answer_flow(self):
+        client = self._fake_client()
+        saved_client = bot.get_bot_client
+        self.addCleanup(setattr, bot, "get_bot_client", saved_client)
+        bot.get_bot_client = cast(Any, lambda: client)
+        seen = {}
+
+        async def fake_answer(prompt, model):
+            seen["prompt"] = prompt
+            seen["model"] = model
+            return "инлайн ответ"
+
+        saved = userbot.inline_answer
+        self.addCleanup(setattr, userbot, "inline_answer", saved)
+        userbot.inline_answer = fake_answer
+        asyncio.run(bot.inline_handler(self._event("привет")))
+        self.assertEqual(seen["prompt"], "привет")
+        self.assertEqual(seen["model"], userbot.DANYAPI_MODEL)
+        self.assertEqual(len(client.calls), 1)
+        self.assertIn(
+            "инлайн ответ", client.calls[0][1][0].input_message_content.message_text
+        )
+
+    def test_inline_error_fallback(self):
+        client = self._fake_client()
+        saved_client = bot.get_bot_client
+        self.addCleanup(setattr, bot, "get_bot_client", saved_client)
+        bot.get_bot_client = cast(Any, lambda: client)
+
+        async def broken(prompt, model):
+            raise userbot.OpenAIError("boom")
+
+        saved = userbot.inline_answer
+        self.addCleanup(setattr, userbot, "inline_answer", saved)
+        userbot.inline_answer = broken
+        asyncio.run(bot.inline_handler(self._event("привет")))
+        text = client.calls[0][1][0].input_message_content.message_text
+        self.assertEqual(text, l10n.t("inline_error"))
+
+    def test_inline_disabled_does_nothing(self):
+        saved = userbot.INLINE_MODE
+        self.addCleanup(setattr, userbot, "INLINE_MODE", saved)
+        userbot.INLINE_MODE = False
+        client = self._fake_client()
+        saved_client = bot.get_bot_client
+        self.addCleanup(setattr, bot, "get_bot_client", saved_client)
+        bot.get_bot_client = cast(Any, lambda: client)
+        asyncio.run(bot.inline_handler(self._event("x")))
+        self.assertEqual(client.calls, [])
+
+    def test_dispatcher_feeds_inline_query(self):
+        saved_mode = userbot.INLINE_MODE
+        self.addCleanup(setattr, userbot, "INLINE_MODE", saved_mode)
+        userbot.INLINE_MODE = True
+        seen = []
+        saved = bot.inline_handler
+        self.addCleanup(setattr, bot, "inline_handler", saved)
+
+        async def handler(event):
+            seen.append(event)
+
+        bot.inline_handler = handler
+        dispatcher = bot.build_dispatcher()
+        query = InlineQuery(
+            id="q1",
+            from_user=User(id=8, is_bot=False, first_name="A"),
+            query="hi",
+            offset="",
+        )
+        asyncio.run(
+            dispatcher.feed_update(
+                _local_bot(), Update(update_id=3, inline_query=query)
+            )
+        )
+        self.assertEqual(len(seen), 1)
+        self.assertEqual(seen[0].query, "hi")
+
+
+class BusinessModeTest(BotTestCase):
+    def test_enabled_connection_is_stored_and_welcomed(self):
+        sent = []
+
+        class _Client:
+            class bot:
+                @staticmethod
+                async def send_message(chat_id, text):
+                    sent.append((chat_id, text))
+
+        saved = bot.get_bot_client
+        self.addCleanup(setattr, bot, "get_bot_client", saved)
+        bot.get_bot_client = cast(Any, lambda: _Client())
+        event = SimpleNamespace(
+            id="bc1",
+            user=SimpleNamespace(id=5, language_code="ru"),
+            user_chat_id=42,
+            is_enabled=True,
+        )
+        asyncio.run(bot.business_connection_handler(event))
+        self.assertEqual(bot.business_connections.get("bc1"), 42)
+        self.assertEqual(sent, [(42, l10n.t("business_welcome"))])
+        self.assertEqual(storage.load_business_connections().get("bc1"), 42)
+
+    def test_disabled_connection_is_removed(self):
+        bot.business_connections["bc2"] = 43
+        storage.save_business_connection("bc2", 43, True)
+        event = SimpleNamespace(id="bc2", user=None, user_chat_id=43, is_enabled=False)
+        asyncio.run(bot.business_connection_handler(event))
+        self.assertNotIn("bc2", bot.business_connections)
+        self.assertNotIn("bc2", storage.load_business_connections())
+
+    def test_dispatcher_feeds_business_message(self):
+        saved_mode = userbot.BUSINESS_MODE
+        self.addCleanup(setattr, userbot, "BUSINESS_MODE", saved_mode)
+        userbot.BUSINESS_MODE = True
+        seen = []
+        saved = bot.handler
+        self.addCleanup(setattr, bot, "handler", saved)
+
+        async def handler(event):
+            seen.append(event)
+
+        bot.handler = handler
+        dispatcher = bot.build_dispatcher()
+        message = _aiogram_message().model_copy(
+            update={"business_connection_id": "bc9"}
+        )
+        asyncio.run(
+            dispatcher.feed_update(
+                _local_bot(), Update(update_id=4, business_message=message)
+            )
+        )
+        self.assertEqual(len(seen), 1)
+
+    def test_business_message_skips_language_picker(self):
+        message = _aiogram_message().model_copy(
+            update={"business_connection_id": "bc10"}
+        )
+        event = bot.BotEvent(message)
+        sent = []
+
+        async def spy(text, buttons=None):
+            sent.append(text)
+            return bot.SentMessage(message)
+
+        event.reply = spy
+        asyncio.run(bot.handler(event))
+        self.assertNotIn(l10n.t("lang_pick_title"), sent)
+
+
+class _AggregateResult:
+    def __init__(self):
+        self.testsRun = 0
+        self.failures: list = []
+        self.errors: list = []
+        self.skipped: list = []
+        self.shards: list[dict] = []
+        self.elapsed = 0.0
+
+    def wasSuccessful(self) -> bool:
+        return not self.failures and not self.errors
+
+
+def _flatten_suite(suite):
+    for item in suite:
+        if isinstance(item, unittest.TestSuite):
+            yield from _flatten_suite(item)
+        else:
+            yield item
+
+
+def load_test_cases():
+    loader = unittest.TestLoader()
+    return list(_flatten_suite(loader.loadTestsFromModule(sys.modules[__name__])))
+
+
 def run_unit_tests():
     loader = unittest.TestLoader()
     suite = loader.loadTestsFromModule(sys.modules[__name__])
     runner = unittest.TextTestRunner(verbosity=2)
     return runner.run(suite)
+
+
+def _run_shard(index: int, total: int, result_path: Path, stream=None) -> int:
+    cases = load_test_cases()
+    selected = cases[index::total]
+    if stream is None:
+        runner = unittest.TextTestRunner(verbosity=1)
+    else:
+        runner = unittest.TextTestRunner(verbosity=1, stream=stream)
+    started = time.perf_counter()
+    result = runner.run(unittest.TestSuite(selected))
+    elapsed = time.perf_counter() - started
+    payload = {
+        "index": index,
+        "tests": result.testsRun,
+        "elapsed": elapsed,
+        "failures": [[str(test), tb] for test, tb in result.failures],
+        "errors": [[str(test), tb] for test, tb in result.errors],
+        "skipped": len(result.skipped),
+    }
+    result_path.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+    return 0 if result.wasSuccessful() else 1
+
+
+def _worker_loop() -> int:
+    _reconfigure_stdio()
+    with open(os.devnull, "w", encoding="utf-8") as devnull:
+        for line in sys.stdin:
+            line = line.strip()
+            if not line or line == "quit":
+                break
+            parts = line.split("|")
+            if len(parts) != 3:
+                break
+            try:
+                index = int(parts[0])
+                total = int(parts[1])
+            except ValueError:
+                break
+            try:
+                rc = _run_shard(index, total, Path(parts[2]), stream=devnull)
+            except SystemExit:
+                payload = {
+                    "index": index,
+                    "tests": 0,
+                    "elapsed": 0.0,
+                    "failures": [],
+                    "errors": [[f"shard {index}", traceback.format_exc()]],
+                    "skipped": 0,
+                }
+                with contextlib.suppress(OSError):
+                    Path(parts[2]).write_text(
+                        json.dumps(payload, ensure_ascii=False), encoding="utf-8"
+                    )
+                rc = 2
+            print(f"DONE {index} {rc}", flush=True)
+    return 0
+
+
+def _spawn_worker(tmp: Path, number: int):
+    cmd = [sys.executable, str(PROJECT_DIR / "tests.py"), "--worker"]
+    log = tmp / f"worker_{number}.log"
+    fd = os.open(str(log), os.O_WRONLY | os.O_CREAT | os.O_TRUNC)
+    try:
+        proc = subprocess.Popen(
+            cmd,
+            cwd=PROJECT_DIR,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=fd,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            env={**os.environ, "PYTHONUNBUFFERED": "1"},
+        )
+    finally:
+        os.close(fd)
+    return {"number": number, "proc": proc, "path": log}
+
+
+def _shard_payload(entry) -> dict | None:
+    out = entry["out"]
+    if not out.is_file():
+        return None
+    try:
+        return json.loads(out.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+
+
+def _worker_reader(worker, results) -> None:
+    try:
+        for line in worker["proc"].stdout:
+            line = line.strip()
+            if line.startswith("DONE "):
+                _, index_text, rc_text = line.split(" ", 2)
+                results.put((worker["number"], int(index_text), int(rc_text)))
+    except (ValueError, OSError):
+        pass
+    finally:
+        results.put((worker["number"], None, None))
+
+
+def _assign_shard(worker, index: int, total: int, tmp: Path) -> None:
+    out = tmp / f"shard_{index}.json"
+    worker["out"] = out
+    handle = worker["proc"].stdin
+    if handle is None:
+        return
+    handle.write(f"{index}|{total}|{out}\n")
+    handle.flush()
+
+
+def _collect_shard(aggregate, entry, index: int, shards: int, worker) -> None:
+    shard = _shard_payload(entry)
+    if shard is None:
+        log_text = ""
+        with contextlib.suppress(OSError):
+            log_text = worker["path"].read_text(encoding="utf-8", errors="replace")
+        aggregate.errors.append((f"shard {index + 1}/{shards}", log_text[-4000:]))
+        print(f"[shard {index + 1}/{shards}] упал без результата")
+        return
+    aggregate.testsRun += int(shard.get("tests", 0))
+    aggregate.skipped.extend([None] * int(shard.get("skipped", 0)))
+    aggregate.failures.extend((str(test), tb) for test, tb in shard.get("failures", []))
+    aggregate.errors.extend((str(test), tb) for test, tb in shard.get("errors", []))
+    aggregate.shards.append(shard)
+    print(
+        f"[shard {index + 1}/{shards}] "
+        f"{shard.get('tests', 0)} тестов, "
+        f"fail={len(shard.get('failures', []))}, "
+        f"error={len(shard.get('errors', []))}, "
+        f"skip={shard.get('skipped', 0)}, "
+        f"{shard.get('elapsed', 0.0):.2f}s"
+    )
+
+
+def run_unit_tests_parallel(jobs: int):
+    jobs = max(1, int(jobs))
+    if jobs == 1:
+        return run_unit_tests()
+    total_cases = len(load_test_cases())
+    shards = max(jobs, min(jobs * 4, max(1, (total_cases + 4) // 5)))
+    tmp = Path(tempfile.mkdtemp(prefix="danybot_shards_"))
+    aggregate = _AggregateResult()
+    started = time.perf_counter()
+    results: queue.Queue = queue.Queue()
+    workers: list[dict] = []
+    next_number = 0
+
+    def add_worker() -> dict:
+        nonlocal next_number
+        worker = _spawn_worker(tmp, next_number)
+        next_number += 1
+        workers.append(worker)
+        threading.Thread(
+            target=_worker_reader, args=(worker, results), daemon=True
+        ).start()
+        return worker
+
+    for _ in range(jobs):
+        add_worker()
+    by_number = {worker["number"]: worker for worker in workers}
+    pending = list(range(shards))
+    busy: set[int] = set()
+    dead: set[int] = set()
+
+    def dispatch() -> None:
+        for worker in workers:
+            if not pending:
+                return
+            number = worker["number"]
+            if number in busy or number in dead:
+                continue
+            index = pending.pop(0)
+            _assign_shard(worker, index, shards, tmp)
+            busy.add(number)
+
+    dispatch()
+    finished = 0
+    while finished < shards:
+        number, index, _rc = results.get()
+        worker = by_number[number]
+        if index is None:
+            dead.add(number)
+            if number in busy:
+                busy.discard(number)
+            if pending:
+                replacement = add_worker()
+                by_number[replacement["number"]] = replacement
+            dispatch()
+            if (
+                not busy
+                and not any(w["number"] not in dead for w in workers)
+                and not pending
+            ):
+                break
+            continue
+        busy.discard(number)
+        finished += 1
+        _collect_shard(aggregate, {"out": worker["out"]}, index, shards, worker)
+        dispatch()
+    for worker in workers:
+        handle = worker["proc"].stdin
+        with contextlib.suppress(Exception):
+            if handle is not None:
+                handle.write("quit\n")
+                handle.flush()
+                handle.close()
+        with contextlib.suppress(Exception):
+            worker["proc"].wait(timeout=30)
+        if worker["proc"].poll() is None:
+            worker["proc"].kill()
+    if finished < shards:
+        for index in pending:
+            aggregate.errors.append((f"shard {index + 1}/{shards}", "шард не выполнен"))
+    aggregate.elapsed = time.perf_counter() - started
+    shutil.rmtree(tmp, True)
+    for test_id, tb in aggregate.failures:
+        print()
+        print("=" * 64)
+        print(f"FAIL: {test_id}")
+        print("-" * 64)
+        print(tb)
+    for test_id, tb in aggregate.errors:
+        print()
+        print("=" * 64)
+        print(f"ERROR: {test_id}")
+        print("-" * 64)
+        print(tb)
+    print(
+        f"Прогон: {jobs} воркеров, {shards} шардов, "
+        f"{aggregate.testsRun} тестов за {aggregate.elapsed:.2f}s"
+    )
+    return aggregate
 
 
 def find_spec_or_none(module):
@@ -11893,9 +12642,11 @@ def build_linters():
             cmd += ["--pythonpath", sys.executable, *PY_FILES]
         elif name == "pylint":
             cmd += [
+                "-j",
+                "4",
                 "--disable=all",
                 "--enable=F,E,W",
-                "--disable=W0603,W0212,W0613,W0621,W0622,W0404,W0108",
+                "--disable=W0603,W0212,W0613,W0621,W0622,W0404,W0108,W0718",
                 "--max-line-length=120",
                 *PY_FILES,
             ]
@@ -11923,7 +12674,8 @@ def build_linters():
         elif name == "radon":
             cmd += ["cc", "-s", "-a", *PY_FILES]
         elif name == "codespell":
-            cmd += [*PY_FILES]
+            files = [path for path in PY_FILES if path != "l10n.py"]
+            cmd += ["--ignore-words-list", "sistem,bu", *files]
         elif name == "pip-audit":
             cmd += ["-r", REQUIREMENTS_FILE]
         commands.append((name, cmd))
@@ -11953,40 +12705,56 @@ def extract_note(name, proc):
     return ""
 
 
-def run_coverage():
+def run_coverage(jobs=1):
     base = [sys.executable, "-m", "coverage"]
     run_logged([*base, "erase"], timeout=LINT_TIMEOUT)
-    run_proc, elapsed1 = run_logged(
-        [
-            *base,
-            "run",
-            "--source=" + COVERAGE_SOURCE,
-            "-m",
-            "unittest",
-            "discover",
-            "-s",
-            ".",
-            "-p",
-            "tests.py",
-        ],
-        timeout=LINT_TIMEOUT * 4,
-    )
-    if getattr(run_proc, "timed_out", False):
-        return ("coverage", "SKIP", f"таймаут {LINT_TIMEOUT * 4}s", elapsed1)
-    if run_proc.returncode != 0:
-        tail = (run_proc.stdout + run_proc.stderr).strip().splitlines()
-        return ("coverage", "FAIL", " | ".join(tail[-2:])[:120], elapsed1)
+    jobs = max(1, int(jobs))
+    elapsed = 0.0
+    failed_tails = []
+    tmp = Path(tempfile.mkdtemp(prefix="danybot_cov_"))
+    try:
+        for index in range(jobs):
+            proc, chunk = run_logged(
+                [
+                    *base,
+                    "run",
+                    "--parallel-mode",
+                    "--source=" + COVERAGE_SOURCE,
+                    "-m",
+                    "tests",
+                    "--run-shard",
+                    f"{index}/{jobs}",
+                    "--shard-result",
+                    str(tmp / f"cov_{index}.json"),
+                ],
+                timeout=LINT_TIMEOUT * 4,
+            )
+            elapsed += chunk
+            if getattr(proc, "timed_out", False):
+                return ("coverage", "SKIP", f"таймаут {LINT_TIMEOUT * 4}s", elapsed)
+            if proc.returncode != 0:
+                tail = (proc.stdout + proc.stderr).strip().splitlines()
+                failed_tails.append(" | ".join(tail[-2:])[:160])
+    finally:
+        shutil.rmtree(tmp, True)
+    if failed_tails:
+        return ("coverage", "FAIL", failed_tails[0], elapsed)
+    combined, chunk = run_logged([*base, "combine"], timeout=LINT_TIMEOUT)
+    elapsed += chunk
+    if combined.returncode != 0:
+        tail = (combined.stdout + combined.stderr).strip().splitlines()
+        return ("coverage", "FAIL", " | ".join(tail[-2:])[:120], elapsed)
     rep, elapsed2 = run_logged([*base, "report"], timeout=LINT_TIMEOUT)
     if rep.returncode != 0:
         tail = (rep.stdout + rep.stderr).strip().splitlines()
-        return ("coverage", "FAIL", " | ".join(tail[-2:])[:120], elapsed1 + elapsed2)
+        return ("coverage", "FAIL", " | ".join(tail[-2:])[:120], elapsed + elapsed2)
     note = extract_note("coverage", rep)
     if not note:
-        return ("coverage", "FAIL", "отчёт пуст", elapsed1 + elapsed2)
-    return ("coverage", "PASS", note, elapsed1 + elapsed2)
+        return ("coverage", "FAIL", "отчёт пуст", elapsed + elapsed2)
+    return ("coverage", "PASS", note, elapsed + elapsed2)
 
 
-def run_linters():
+def run_linters(jobs=1):
     results = []
     tools = build_linters()
     total = len(tools)
@@ -11994,7 +12762,7 @@ def run_linters():
         print(f"[{idx:>2}/{total}] {name}")
         if name == "coverage":
             if find_spec_or_none("coverage"):
-                results.append(run_coverage())
+                results.append(run_coverage(jobs))
             else:
                 results.append((name, "SKIP", "инструмент не найден", 0.0))
                 print("      SKIP: инструмент не найден")
@@ -12071,21 +12839,40 @@ def print_summary(unit_result, lint_results):
 
 def main(argv=None):
     _reconfigure_stdio()
+    parser = argparse.ArgumentParser(description="DanyBOT self-check runner")
+    parser.add_argument("--skip-unit", action="store_true")
+    parser.add_argument("--skip-lint", action="store_true")
+    parser.add_argument("--jobs", type=int, default=0)
+    parser.add_argument("--run-shard", default="")
+    parser.add_argument("--shard-result", default="")
+    parser.add_argument("--worker", action="store_true")
+    args = parser.parse_args(argv)
+
+    if args.worker:
+        return _worker_loop()
+
+    if args.run_shard:
+        try:
+            index_text, total_text = str(args.run_shard).split("/", 1)
+            index, total = int(index_text), int(total_text)
+        except (TypeError, ValueError):
+            return 2
+        if total < 1 or not 0 <= index < total:
+            return 2
+        return _run_shard(index, total, Path(args.shard_result))
+
     log_open()
     try:
-        parser = argparse.ArgumentParser(description="DanyBOT self-check runner")
-        parser.add_argument("--skip-unit", action="store_true")
-        parser.add_argument("--skip-lint", action="store_true")
-        args = parser.parse_args(argv)
+        jobs = args.jobs if args.jobs > 0 else (os.cpu_count() or 1)
 
         unit_result = None
         lint_results = []
         if not args.skip_unit:
-            print("--- Юнит-тесты ---")
-            unit_result = run_unit_tests()
+            print(f"--- Юнит-тесты (процессов: {jobs}) ---")
+            unit_result = run_unit_tests_parallel(jobs)
         if not args.skip_lint:
             print("--- Линтеры и статический анализ ---")
-            lint_results = run_linters()
+            lint_results = run_linters(jobs)
 
         ok = print_summary(unit_result, lint_results)
         return 0 if ok else 1

@@ -1,4 +1,5 @@
 import asyncio
+import functools
 import json
 import logging
 from typing import Any, cast
@@ -6,6 +7,7 @@ from typing import Any, cast
 from openai import OpenAIError
 
 import core
+import l10n
 
 logger = logging.getLogger("danybot.subagents")
 
@@ -161,13 +163,13 @@ async def _call_tool(
         except (OSError, ValueError, TypeError):
             approved = False
         if not approved:
-            return name, "Вызов отклонён проверкой безопасности.", False
+            return name, l10n.t("tool_denied"), False
     try:
         output = await tools_module.execute_tool(
             name, arguments, chat_id, client, stats, unrestricted, allowed
         )
     except (OSError, ValueError, TypeError, RuntimeError, OpenAIError) as exc:
-        output = f"Ошибка инструмента {name}: {exc}"
+        output = l10n.t("tool_error", name=name, error=exc)
     text = str(output)
     if len(text) > MAX_TOOL_RESULT:
         text = text[:MAX_TOOL_RESULT] + TRUNCATED_MARK
@@ -213,10 +215,10 @@ async def run_subagent(
         "tools_used": [],
     }
     if not task or not str(task).strip():
-        result["result"] = "Пустая задача."
+        result["result"] = l10n.t("subagent_empty_task")
         return result
     if not is_configured():
-        result["result"] = "Субагенты недоступны."
+        result["result"] = l10n.t("subagent_disabled")
         return result
 
     import tools as tools_module
@@ -246,7 +248,7 @@ async def run_subagent(
                 messages, MAX_CONTEXT_MESSAGES, head_size=2
             )
 
-        async def _call(history=messages):
+        async def _call(history):
             return await asyncio.wait_for(
                 ai.chat.completions.create(
                     model=use_model,
@@ -269,7 +271,9 @@ async def run_subagent(
             )
 
         try:
-            raw = await core.call_with_retry(_call, on_retry=_on_retry)
+            raw = await core.call_with_retry(
+                functools.partial(_call, messages), on_retry=_on_retry
+            )
             message = raw.choices[0].message
         except (
             OSError,
@@ -282,7 +286,7 @@ async def run_subagent(
             asyncio.TimeoutError,
         ) as exc:
             logger.warning("Субагент %s: ошибка: %s", subagent_name, exc)
-            result["result"] = f"Ошибка субагента: {exc}"
+            result["result"] = l10n.t("subagent_error", error=exc)
             return result
 
         content = getattr(message, "content", "") or ""
@@ -329,7 +333,7 @@ async def run_subagent(
                 logger.warning(
                     "Субагент %s: сбой инструмента %s: %r", subagent_name, name, outcome
                 )
-                content_text = f"Ошибка инструмента {name}: {outcome}"
+                content_text = l10n.t("tool_error", name=name, error=outcome)
             else:
                 used_name, content_text, ran = outcome
                 if ran:
@@ -342,7 +346,7 @@ async def run_subagent(
                 }
             )
 
-    result["result"] = content.strip() or "Достигнут лимит шагов субагента."
+    result["result"] = content.strip() or l10n.t("subagent_limit")
     return result
 
 
@@ -363,7 +367,7 @@ async def _gather_workers(fn, specs):
                     "name": spec.get("name", "universal"),
                     "task": spec.get("task", ""),
                     "ok": False,
-                    "result": f"Ошибка субагента: {outcome}",
+                    "result": l10n.t("subagent_error", error=outcome),
                     "rounds": 0,
                     "tools_used": [],
                 }

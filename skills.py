@@ -3,11 +3,12 @@ import json
 import sqlite3
 import time
 from contextlib import closing
-from pathlib import Path
 from typing import Any
 
-DATA_DIR = Path(__file__).parent / "data"
-DB_PATH = DATA_DIR / "skills.db"
+import storage
+
+DATA_DIR = storage.DATA_DIR
+DB_PATH = storage.DB_PATH
 
 MAX_NAME = 100
 MAX_DESC = 1000

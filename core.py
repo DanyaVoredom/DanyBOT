@@ -15,6 +15,9 @@ from typing import Any
 from dotenv import load_dotenv
 from telethon.errors import FloodWaitError, RPCError
 
+import l10n
+import storage
+
 load_dotenv()
 
 TRIGGER_ALIASES = (
@@ -112,7 +115,8 @@ async def call_with_retry(
                 on_retry(exc, attempt + 1, delay)
             if delay > 0:
                 await asyncio.sleep(delay)
-    assert last is not None
+    if last is None:
+        raise RuntimeError("retry loop produced no result")
     raise last
 
 
@@ -130,24 +134,25 @@ VISIBILITY_COMMANDS = ("reasoning", "reasoning_status", "tools", "tools_status")
 OWNER_COMMANDS = ("clear", "model", "models", "task")
 
 VISIBILITY_LABELS = {
-    "reasoning": "Рассуждения / Reasoning",
-    "tools": "Инструменты / Tools",
+    "reasoning": "vis_reasoning",
+    "tools": "vis_tools",
 }
 
 
 def apply_visibility_command(command, chat_id, reasoning_hidden, tools_hidden):
     base = command[0].split("_")[0]
     target = reasoning_hidden if base == "reasoning" else tools_hidden
-    label = VISIBILITY_LABELS[base]
+    label_key = VISIBILITY_LABELS[base]
+    label = l10n.t(label_key)
     if command[0].endswith("_status"):
-        state = "скрыты" if chat_id in target else "показаны"
+        state = l10n.t("vis_hidden") if chat_id in target else l10n.t("vis_shown")
         return (f"{label}: {state}", False)
     if command[1]:
         target.discard(chat_id)
-        state = "показаны"
+        state = l10n.t("vis_shown")
     else:
         target.add(chat_id)
-        state = "скрыты"
+        state = l10n.t("vis_hidden")
     return (f"{label}: {state}", True)
 
 
@@ -302,12 +307,13 @@ SUB_ALIASES = {
     "model": ("model",),
     "models": ("models",),
     "help": ("help", "?"),
-    "coder": ("coder",),
+    "coder": ("coder", "agent"),
     "reasoning": ("reasoning",),
     "tools": ("tools",),
     "prompt": ("prompt",),
     "settings": ("settings",),
     "task": ("task",),
+    "lang": ("lang", "language"),
 }
 
 _SUB_LOOKUP = {
@@ -347,6 +353,8 @@ def handle_commands(text) -> tuple[str, Any] | None:
         return _bool_command(cmd, arg)
     if cmd == "model":
         return ("model", arg or None)
+    if cmd == "lang":
+        return ("lang", arg or None)
     return (cmd, None)
 
 
@@ -356,11 +364,12 @@ BOT_COMMANDS = {
     "model": ("model",),
     "models": ("models",),
     "settings": ("settings",),
-    "coder": ("coder",),
+    "coder": ("coder", "agent"),
     "reasoning": ("reasoning",),
     "tools": ("tools",),
     "prompt": ("prompt",),
     "task": ("task",),
+    "lang": ("lang", "language"),
 }
 
 _BOT_CMD_LOOKUP = {
@@ -391,6 +400,8 @@ def handle_bot_commands(
         return _bool_command(cmd, arg)
     if cmd == "model":
         return ("model", arg or None)
+    if cmd == "lang":
+        return ("lang", arg or None)
     if cmd == "models":
         return ("models", None)
     if cmd == "start":
@@ -409,12 +420,12 @@ def strip_role_tag(text: str, bot_name: str = "DanyBOT") -> str:
 
 
 def models_text(current: str, models) -> str:
-    parts = ["Доступные модели / Available models:"]
+    parts = [l10n.t("available_models")]
     for m in models:
-        marker = " (текущая) / current" if m == current else ""
-        parts.append(f"• {m}{marker}")
+        marker = f" ({l10n.t('current_marker')})" if m == current else ""
+        parts.append(f"- {m}{marker}")
     if current not in models:
-        parts.append(f"• {current} (текущая) / current")
+        parts.append(f"- {current} ({l10n.t('current_marker')})")
     return "\n".join(parts)
 
 
@@ -453,15 +464,6 @@ def parse_state_data(data):
         "tasks": data.get("tasks", {}),
     }
     return state
-
-
-def load_state_file(path):
-    if not path.exists():
-        return None
-    try:
-        return parse_state_data(json.loads(path.read_text(encoding="utf-8")))
-    except (json.JSONDecodeError, ValueError, KeyError, TypeError, AttributeError):
-        return None
 
 
 _WRITE_LOCK = threading.Lock()
@@ -536,29 +538,42 @@ def _write_text_atomic(path, text) -> bool:
                 os.unlink(tmp_name)
 
 
-def save_state_file(path, state):
-    def snapshot():
-        data = {
-            "model_overrides": {str(k): v for k, v in state["model_overrides"].items()},
-            "coder_chats": sorted(state.get("coder_chats", [])),
-            "reasoning_hidden": sorted(state.get("reasoning_hidden", [])),
-            "tools_hidden": sorted(state.get("tools_hidden", [])),
-        }
-        if state.get("tasks"):
-            data["tasks"] = state["tasks"]
-        return json.dumps(data, ensure_ascii=False, separators=(",", ":"))
-
-    return _write_text_atomic(path, snapshot)
+def _state_payload(state) -> str:
+    data = {
+        "model_overrides": {str(k): v for k, v in state["model_overrides"].items()},
+        "coder_chats": sorted(state.get("coder_chats", [])),
+        "reasoning_hidden": sorted(state.get("reasoning_hidden", [])),
+        "tools_hidden": sorted(state.get("tools_hidden", [])),
+    }
+    if state.get("tasks"):
+        data["tasks"] = state["tasks"]
+    return json.dumps(data, ensure_ascii=False, separators=(",", ":"))
 
 
-def load_history_file(path, dm_limit, group_limit):
-    if not path.exists():
+def save_state_to(scope, state) -> bool:
+    return storage.save_blob(scope, _state_payload(state))
+
+
+def load_state_from(scope):
+    raw = storage.load_blob(scope)
+    if raw is None:
         return None
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
+        return parse_state_data(json.loads(raw))
     except (
-        OSError,
-        UnicodeDecodeError,
+        json.JSONDecodeError,
+        ValueError,
+        KeyError,
+        TypeError,
+        AttributeError,
+    ):
+        return None
+
+
+def load_history_data(raw, dm_limit, group_limit):
+    try:
+        data = json.loads(raw)
+    except (
         json.JSONDecodeError,
         ValueError,
         KeyError,
@@ -581,12 +596,17 @@ def load_history_file(path, dm_limit, group_limit):
     return history
 
 
-def save_history_file(path, history):
-    def snapshot():
-        data = {str(k): list(v) for k, v in history.items()}
-        return json.dumps(data, ensure_ascii=False, separators=(",", ":"))
+def load_history_from(scope, dm_limit, group_limit):
+    raw = storage.load_blob(scope)
+    if raw is None:
+        return None
+    return load_history_data(raw, dm_limit, group_limit)
 
-    return _write_text_atomic(path, snapshot)
+
+def save_history_to(scope, history) -> bool:
+    data = {str(k): list(v) for k, v in history.items()}
+    payload = json.dumps(data, ensure_ascii=False, separators=(",", ":"))
+    return storage.save_blob(scope, payload)
 
 
 _MODE_KEYS = (
@@ -710,13 +730,21 @@ class ModeStore:
             object.__setattr__(self, name, value)
 
 
-def load_state_into(store, state_file, logger=None, journal=None):
-    state = load_state_file(state_file)
-    if state is None:
-        if logger is not None and state_file.exists():
-            logger.warning(
-                "Не удалось прочитать %s, состояние сброшено", state_file.name
-            )
+def load_state_into(store, scope, logger=None, journal=None):
+    raw = storage.load_blob(scope)
+    if raw is None:
+        return
+    try:
+        state = parse_state_data(json.loads(raw))
+    except (
+        json.JSONDecodeError,
+        ValueError,
+        KeyError,
+        TypeError,
+        AttributeError,
+    ):
+        if logger is not None:
+            logger.warning("Не удалось прочитать состояние %s, сброшено", scope)
         return
     store.model_overrides = state["model_overrides"]
     store.coder_chats = state["coder_chats"]
@@ -726,7 +754,7 @@ def load_state_into(store, state_file, logger=None, journal=None):
         journal.restore(state.get("tasks"))
 
 
-def save_state_from(store, state_file, logger, journal=None) -> bool:
+def save_state_from(store, scope, logger, journal=None) -> bool:
     payload = {
         "model_overrides": store.model_overrides,
         "coder_chats": store.coder_chats,
@@ -735,27 +763,28 @@ def save_state_from(store, state_file, logger, journal=None) -> bool:
     }
     if journal is not None:
         payload["tasks"] = journal.snapshot()
-    if save_state_file(state_file, payload):
+    if save_state_to(scope, payload):
         return True
-    logger.warning("Не удалось сохранить %s", state_file.name)
+    logger.warning("Не удалось сохранить состояние %s", scope)
     return False
 
 
-def load_history_into(store, history_file, dm_limit, group_limit, logger=None):
-    history = load_history_file(history_file, dm_limit, group_limit)
+def load_history_into(store, scope, dm_limit, group_limit, logger=None):
+    raw = storage.load_blob(scope)
+    if raw is None:
+        return
+    history = load_history_data(raw, dm_limit, group_limit)
     if history is None:
-        if logger is not None and history_file.exists():
-            logger.warning(
-                "Не удалось прочитать %s, история сброшена", history_file.name
-            )
+        if logger is not None:
+            logger.warning("Не удалось прочитать историю %s, сброшена", scope)
         return
     store.chat_history = history
 
 
-def save_history_from(store, history_file, logger) -> bool:
-    if save_history_file(history_file, store.chat_history):
+def save_history_from(store, scope, logger) -> bool:
+    if save_history_to(scope, store.chat_history):
         return True
-    logger.warning("Не удалось сохранить %s", history_file.name)
+    logger.warning("Не удалось сохранить историю %s", scope)
     return False
 
 
@@ -877,13 +906,11 @@ async def fetch_replied_text(message):
     return None
 
 
-QUOTE_HEADER = "Сообщение, на которое ответили:\n{quoted}\n\nЗапрос: "
+ERROR_NOTICE = l10n.t("error_notice")
 
-ERROR_NOTICE = "Ошибка при обращении к DanyAPI. / DanyAPI request error."
+INTERRUPTED_NOTICE = l10n.t("interrupted_notice")
 
-INTERRUPTED_NOTICE = "Запрос прерван новым сообщением. / Request interrupted."
-
-EMPTY_ANSWER = "(пустой ответ / empty answer)"
+EMPTY_ANSWER = l10n.t("empty_answer")
 
 TASK_RUNNING = "running"
 TASK_DONE = "done"
@@ -896,28 +923,28 @@ TASK_STATUSES = frozenset(
 )
 
 TASK_LABELS = {
-    TASK_RUNNING: "В работе",
-    TASK_DONE: "Завершена",
-    TASK_INTERRUPTED: "Прервана",
-    TASK_STOPPED: "Остановлена по лимиту",
-    TASK_FAILED: "Упала с ошибкой",
+    TASK_RUNNING: "task_running",
+    TASK_DONE: "task_done",
+    TASK_INTERRUPTED: "task_interrupted",
+    TASK_STOPPED: "task_stopped",
+    TASK_FAILED: "task_failed",
 }
 
 TASK_SHORT_LABELS = {
-    TASK_RUNNING: "в работе",
-    TASK_DONE: "завершена",
-    TASK_INTERRUPTED: "прервана",
-    TASK_STOPPED: "остановлена по лимиту",
-    TASK_FAILED: "упала",
+    TASK_RUNNING: "task_running_short",
+    TASK_DONE: "task_done_short",
+    TASK_INTERRUPTED: "task_interrupted_short",
+    TASK_STOPPED: "task_stopped_short",
+    TASK_FAILED: "task_failed_short",
 }
 
 
 def task_state_label(task) -> str:
     if not task:
-        return "нет"
-    label = TASK_SHORT_LABELS.get(task["status"], str(task["status"])[:20])
+        return l10n.t("task_none")
+    label = l10n.t(TASK_SHORT_LABELS.get(task["status"], str(task["status"])[:20]))
     if task["rounds"] or task["tools"]:
-        return f"{label} ({task['rounds']} раундов, {task['tools']} вызовов)"
+        return f"{label} ({task['rounds']} {l10n.t('task_rounds')}, {task['tools']} {l10n.t('task_calls')})"
     return label
 
 
@@ -931,10 +958,10 @@ def compose_prompt(prompt, replied_text, limit):
     quoted = replied_text[: max(1, limit // 2)]
     if not prompt:
         return quoted
-    header = QUOTE_HEADER.format(quoted=quoted)
+    header = l10n.t("quote_header", quoted=quoted)
     if len(header) >= limit:
-        room = max(0, limit - len(QUOTE_HEADER.format(quoted="")))
-        header = QUOTE_HEADER.format(quoted=replied_text[:room])
+        room = max(0, limit - len(l10n.t("quote_header", quoted="")))
+        header = l10n.t("quote_header", quoted=replied_text[:room])
     return (header + prompt)[:limit]
 
 
@@ -993,23 +1020,23 @@ def handle_command_state(
         limit = history_limit(chat_id, is_private, dm_limit, group_limit)
         hist = history_for(chat_history, chat_id, limit)
         hist.clear()
-        return ("Контекст очищен. / Context cleared.", False, True)
+        return (l10n.t("context_cleared"), False, True)
     if cmd == "model":
         val = command[1]
         if val:
             if models_list and val not in models_list:
                 return (models_text(val, models_list), False, False)
             model_overrides[chat_id] = val
-            return (f"Модель установлена / Model set: {val}", True, False)
+            return (l10n.t("model_set", model=val), True, False)
         current = model_overrides.get(chat_id, default_model)
-        return (f"Текущая модель / Current model: {current}", False, False)
+        return (l10n.t("current_model", model=current), False, False)
     if cmd == "models":
         current = model_overrides.get(chat_id, default_model)
         return (models_text(current, models_list), False, False)
     if cmd == "help":
         return (help_text, False, False)
     if cmd == "task":
-        return (task_text or "Журнала задач пока нет. / No tasks yet.", False, False)
+        return (task_text or l10n.t("no_tasks"), False, False)
     return None
 
 
@@ -1348,7 +1375,7 @@ class TaskJournal:
                     continue
                 if clean["status"] == TASK_RUNNING:
                     clean["status"] = TASK_INTERRUPTED
-                    clean["reason"] = "процесс перезапущен"
+                    clean["reason"] = l10n.t("task_reason_restarted")
                     clean["updated"] = now
                 try:
                     key = int(chat_id)
@@ -1366,7 +1393,7 @@ class TaskJournal:
     def report(self, chat_id) -> str:
         record = self.get(chat_id)
         if record is None:
-            return "Задач в этом чате не было."
+            return l10n.t("no_tasks_chat")
         return _task_report(record)
 
 
@@ -1414,20 +1441,26 @@ def _task_report(record) -> str:
     updated = _fmt_time(record["updated"])
     flags = "".join(
         (
-            " · кодер-режим" if record.get("coder") else "",
-            " · владелец" if record.get("owner") else "",
+            f" - {l10n.t('coder_label')}" if record.get("coder") else "",
+            (
+                f" - {l10n.t('prompt_owner_only').rstrip('.')}"
+                if record.get("owner")
+                else ""
+            ),
         )
     )
+    status = str(record["status"])
+    status_label = l10n.t(TASK_LABELS.get(status, status))
     lines = [
-        f"Задача: {TASK_LABELS.get(record['status'], record['status'])}",
-        f"Модель: {record['model'] or '?'}{flags}",
-        f"Начата: {started} · обновлена: {updated}",
-        f"Раундов: {record['rounds']} · вызовов инструментов: {record['tools']}",
+        f"{l10n.t('task_prompt_label')}: {status_label}",
+        f"{l10n.t('task_model_label')}: {record['model'] or '?'}{flags}",
+        f"{l10n.t('task_started_label')}: {started} - {l10n.t('task_updated_label')}: {updated}",
+        f"{l10n.t('task_rounds').capitalize()}: {record['rounds']} - {l10n.t('task_calls')}: {record['tools']}",
     ]
     if record["reason"]:
-        lines.append(f"Причина: {record['reason']}")
+        lines.append(f"{l10n.t('task_reason_label')}: {record['reason']}")
     if record["prompt"]:
-        lines.append(f"Текст: {record['prompt']}")
+        lines.append(f"{l10n.t('task_text_label')}: {record['prompt']}")
     return "\n".join(lines)
 
 
@@ -1522,10 +1555,10 @@ async def stream_answer(
         except asyncio.CancelledError:
             partial = "".join(state["answer_parts"])
             text = _final_text(state, render, partial, None)
-            if text.strip() in ("", "…", EMPTY_ANSWER):
-                text = INTERRUPTED_NOTICE
+            if text.strip() in ("", "…", l10n.t("empty_answer")):
+                text = l10n.t("interrupted_notice")
             else:
-                text = f"{text}\n\n{INTERRUPTED_NOTICE}"
+                text = f"{text}\n\n{l10n.t('interrupted_notice')}"
             if logger is not None:
                 logger.info("Ответ в чате %s прерван", chat_id)
             with contextlib.suppress(BaseException):
@@ -1553,9 +1586,9 @@ def _final_text(state, render, full_answer, error):
     elif state["reasoning_parts"] or state["tool_parts"]:
         text = final_text
     elif error is not None:
-        text = ERROR_NOTICE
+        text = l10n.t("error_notice")
     else:
-        text = EMPTY_ANSWER
-    if error is not None and text != ERROR_NOTICE:
-        text = f"{text}\n\n{ERROR_NOTICE}"
+        text = l10n.t("empty_answer")
+    if error is not None and text != l10n.t("error_notice"):
+        text = f"{text}\n\n{l10n.t('error_notice')}"
     return text

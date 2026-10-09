@@ -25,6 +25,7 @@ import httpx
 from telethon.errors import RPCError
 
 import core
+import l10n
 
 logger = logging.getLogger("danybot.tools")
 
@@ -308,7 +309,7 @@ def render_response(
     answer = _clip(full_answer, ANSWER_CHARS)
     parts = []
     if reasoning:
-        parts.append(f"reasoning:\n{reasoning}")
+        parts.append(f"{l10n.t('vis_reasoning')}:\n{reasoning}")
     if show_tools:
         seen = []
         marked = set()
@@ -318,7 +319,7 @@ def render_response(
             marked.add(tool)
             seen.append(tool)
         if seen:
-            parts.append("tools: " + ", ".join(seen))
+            parts.append(l10n.t("vis_tools") + ": " + ", ".join(seen))
     if answer:
         parts.append(answer)
     text = prefix + "\n\n".join(parts)
@@ -1980,18 +1981,18 @@ async def execute_tool(
 ):
     handler = _HANDLERS.get(name)
     if handler is None:
-        return f"Неизвестная функция: {name}"
+        return l10n.t("tool_unknown", name=name)
     if allowed is not None and name not in allowed:
         logger.warning("Инструмент %s не разрешён в этой сессии", name)
-        return f"Инструмент недоступен в этой сессии: {name}"
+        return l10n.t("tool_not_allowed", name=name)
     if unrestricted is not True and name in OWNER_ONLY_TOOLS:
         logger.warning("Инструмент %s доступен только владельцу", name)
-        return f"Инструмент {name} доступен только владельцу."
+        return l10n.t("tool_owner_only", name=name)
     try:
         return await handler(arguments, chat_id, client, stats, unrestricted)
     except TOOL_ERRORS as exc:
         logger.exception("Инструмент %s упал", name)
-        return f"Ошибка инструмента {name}: {type(exc).__name__}: {exc}"
+        return l10n.t("tool_error", name=name, error=f"{type(exc).__name__}: {exc}")
 
 
 def tool_names_of(schema) -> set:

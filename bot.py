@@ -6,7 +6,6 @@ import re
 import socket
 import time
 from collections import deque
-from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
@@ -24,6 +23,9 @@ from aiogram.types import (
     CallbackQuery,
     InlineKeyboardButton,
     InlineKeyboardMarkup,
+    InlineQuery,
+    InlineQueryResultArticle,
+    InputTextMessageContent,
     Message,
 )
 from aiogram.utils.token import TokenValidationError
@@ -32,7 +34,9 @@ from aiohttp.resolver import DefaultResolver
 from telethon.errors import FloodWaitError, RPCError
 
 import core
+import l10n
 import proxies
+import storage
 import tools as tools_module
 import userbot
 
@@ -40,8 +44,8 @@ logger = logging.getLogger("danybot.bot")
 
 handle_bot_commands = core.handle_bot_commands
 
-STATE_FILE = Path(__file__).parent / "state_bot.json"
-HISTORY_FILE = Path(__file__).parent / "history_bot.json"
+STATE_FILE = "bot_state"
+HISTORY_FILE = "bot_history"
 CALLBACK_MAX_BYTES = 64
 TYPING_INTERVAL = 4.0
 TYPING_ATTEMPTS = 3
@@ -54,6 +58,11 @@ model_overrides: dict[int, str] = {}
 coder_chats: set[int] = set()
 reasoning_hidden: set[int] = set()
 tools_hidden: set[int] = set()
+business_connections: dict[str, int] = {}
+
+INLINE_MAX_LEN = userbot.INLINE_MAX_LEN
+INLINE_CACHE_TIME = userbot.INLINE_CACHE_TIME
+INLINE_RESULT_CHARS = 4000
 
 chat_history: dict[int, deque] = {}
 ctx_lock = asyncio.Lock()
@@ -113,13 +122,38 @@ def _entity_view(view) -> SimpleNamespace:
     )
 
 
-def _menu_commands() -> list[BotCommand]:
+def _menu_commands(lang: str | None = None) -> list[BotCommand]:
     return [
-        BotCommand(command="help", description="Справка / Help"),
-        BotCommand(command="clear", description="Очистить контекст / Clear context"),
-        BotCommand(command="settings", description="Настройки / Settings"),
-        BotCommand(command="task", description="Журнал задач / Task log"),
+        BotCommand(command="help", description=l10n.t("cmd_help", lang)),
+        BotCommand(command="clear", description=l10n.t("cmd_clear", lang)),
+        BotCommand(command="settings", description=l10n.t("cmd_settings", lang)),
+        BotCommand(command="task", description=l10n.t("cmd_task", lang)),
+        BotCommand(command="lang", description=l10n.t("cmd_lang", lang)),
     ]
+
+
+LANG_NAMES = l10n.LANG_NAMES
+
+LANG_MENU_LIMIT = 12
+
+
+def _lang_rows() -> InlineKeyboardMarkup:
+    rows: list[list[InlineKeyboardButton]] = []
+    pair: list[InlineKeyboardButton] = []
+    codes = list(LANG_NAMES)[:LANG_MENU_LIMIT]
+    for code in codes:
+        pair.append(
+            InlineKeyboardButton(text=LANG_NAMES[code], callback_data=f"lang:{code}")
+        )
+        if len(pair) == 2:
+            rows.append(pair)
+            pair = []
+    if pair:
+        rows.append(pair)
+    rows.append(
+        [InlineKeyboardButton(text=l10n.t("lang_auto"), callback_data="lang:auto")]
+    )
+    return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
 class TypingAction:
@@ -189,6 +223,10 @@ class BotMessage:
     def is_reply(self) -> bool:
         return self._message.reply_to_message is not None
 
+    @property
+    def business_connection_id(self):
+        return getattr(self._message, "business_connection_id", None)
+
     async def get_reply_message(self):
         replied = self._message.reply_to_message
         if replied is None:
@@ -202,6 +240,7 @@ class BotEvent:
         self.message = BotMessage(message)
         self.chat_id = message.chat.id
         self.sender_id = _sender_id(message)
+        self.from_user = getattr(message, "from_user", None)
         self.is_private = getattr(message.chat, "type", "") == "private"
 
     async def reply(self, text, buttons=None):
@@ -216,6 +255,7 @@ class BotCallbackEvent:
     def __init__(self, query: CallbackQuery):
         self._query = query
         self.data = query.data
+        self.from_user = query.from_user
         message = query.message
         self.chat_id = message.chat.id if message is not None else None
         self.is_private = (
@@ -242,6 +282,23 @@ class BotCallbackEvent:
         return SentMessage(sent)
 
 
+class BotInlineEvent:
+    def __init__(self, query: InlineQuery):
+        self._query = query
+        self.id = query.id
+        self.query = query.query or ""
+        self.from_user = query.from_user
+        self.sender_id = _sender_id(query)
+
+
+class BotBusinessConnection:
+    def __init__(self, connection) -> None:
+        self.id = getattr(connection, "id", "")
+        self.user = getattr(connection, "user", None)
+        self.user_chat_id = getattr(connection, "user_chat_id", None)
+        self.is_enabled = bool(getattr(connection, "is_enabled", False))
+
+
 class BotClient:
     def __init__(self, bot):
         self.bot = bot
@@ -251,6 +308,15 @@ class BotClient:
 
     async def set_commands(self) -> None:
         try:
+            for lang in l10n.SUPPORTED_LANGS:
+                try:
+                    await _tg_call(
+                        self.bot.set_my_commands(
+                            _menu_commands(lang), language_code=lang
+                        )
+                    )
+                except (RPCError, OSError, ValueError, TypeError):
+                    continue
             await _tg_call(self.bot.set_my_commands(_menu_commands()))
         except (RPCError, OSError, ValueError, TypeError) as exc:
             logger.warning("Не удалось задать меню команд: %s", exc)
@@ -266,6 +332,16 @@ class BotClient:
     async def edit_message(self, chat_id, msg_id, text):
         return await _tg_call(
             self.bot.edit_message_text(text=text, chat_id=chat_id, message_id=msg_id)
+        )
+
+    async def answer_inline(self, inline_query_id, results, cache_time=1):
+        return await _tg_call(
+            self.bot.answer_inline_query(
+                inline_query_id=inline_query_id,
+                results=results,
+                cache_time=cache_time,
+                is_personal=True,
+            )
         )
 
     def action(self, chat_id, action_name="typing") -> TypingAction:
@@ -318,8 +394,20 @@ def build_dispatcher() -> Dispatcher:
     async def on_callback(query: CallbackQuery) -> None:
         await callback_handler(BotCallbackEvent(query))
 
+    async def on_inline(query: InlineQuery) -> None:
+        await inline_handler(BotInlineEvent(query))
+
+    async def on_business_connection(connection) -> None:
+        await business_connection_handler(BotBusinessConnection(connection))
+
     dispatcher.message.register(on_message)
     dispatcher.callback_query.register(on_callback)
+    if userbot.INLINE_MODE:
+        dispatcher.inline_query.register(on_inline)
+    if userbot.BUSINESS_MODE:
+        dispatcher.business_message.register(on_message)
+        dispatcher.edited_business_message.register(on_message)
+        dispatcher.business_connection.register(on_business_connection)
     return dispatcher
 
 
@@ -420,18 +508,6 @@ def _strip_trigger(text, triggered):
     return text.strip()
 
 
-BOT_HELP_TEXT = (
-    "DanyBOT - команды / commands:\n"
-    "/help /start - справка / help\n"
-    "/clear - очистить контекст / clear context\n"
-    "/settings - настройки / settings\n"
-    "/task - журнал последней задачи / last task log\n\n"
-    "Модель, рассуждения, инструменты, кодер-режим и системный\n"
-    "промпт - в меню /settings.\n\n"
-    "Также работает / Also works: @упоминание, реплай боту."
-)
-
-
 def load_state():
     core.load_state_into(STORE, STATE_FILE, logger, journal=TASKS)
 
@@ -477,6 +553,13 @@ async def safe_reply(event, text):
     return await core.safe_reply(event, text, userbot.REPLY_ATTEMPTS, recent_reply_ids)
 
 
+async def _send_lang_menu(event) -> None:
+    try:
+        await event.reply(l10n.t("lang_pick_title"), buttons=_lang_rows())
+    except (RPCError, OSError, ValueError, TypeError):
+        logger.exception("Бот: не удалось отправить выбор языка")
+
+
 async def edit_text(chat_id, msg_id, text, logger=None):
     return await core.edit_text(
         get_bot_client(), chat_id, msg_id, text, userbot.REPLY_ATTEMPTS, logger
@@ -484,6 +567,18 @@ async def edit_text(chat_id, msg_id, text, logger=None):
 
 
 async def handler(event: Any):
+    user = getattr(getattr(event, "message", None), "from_user", None)
+    if user is None:
+        user = getattr(event, "from_user", None)
+    sender_id = getattr(event, "sender_id", 0) or 0
+    token = l10n.set_current_lang(l10n.resolve_user_lang(user, sender_id))
+    try:
+        await _handler_impl(event)
+    finally:
+        l10n.reset_current_lang(token)
+
+
+async def _handler_impl(event: Any):
     message = event.message
     if not message or not message.message:
         return
@@ -523,16 +618,34 @@ async def handler(event: Any):
     except (KeyError, IndexError, TypeError, AttributeError, ValueError):
         command = None
 
+    is_business = bool(getattr(message, "business_connection_id", None))
+    if (
+        is_private
+        and not is_self
+        and not is_business
+        and sender_id
+        and sender_id not in userbot.OWNER_IDS
+        and not storage.was_prompted(sender_id)
+    ):
+        storage.mark_prompted(sender_id)
+        await _send_lang_menu(event)
+
+    if command and command[0] == "lang":
+        await _send_lang_menu(event)
+        return
+
     if command and command[0] in ("coder", "coder_status"):
         if not is_private:
-            await safe_reply(event, "Кодер-режим доступен только в ЛС.")
+            await safe_reply(event, l10n.t("coder_dm_only"))
             return
         if sender_id not in userbot.OWNER_IDS:
-            await safe_reply(event, "Кодер-режим доступен только владельцу.")
+            await safe_reply(event, l10n.t("coder_owner_only"))
             return
         if command[0] == "coder_status":
-            state = "ON" if is_coder(chat_id) else "OFF"
-            await safe_reply(event, f"Кодер-режим / Coder mode: {state}")
+            state_label = (
+                l10n.t("state_on") if is_coder(chat_id) else l10n.t("state_off")
+            )
+            await safe_reply(event, l10n.t("coder_mode_status", state=state_label))
             return
         async with ctx_lock:
             if command[1]:
@@ -544,19 +657,20 @@ async def handler(event: Any):
             names = ", ".join(t["function"]["name"] for t in tools_module.CODER_TOOLS)
             await safe_reply(
                 event,
-                "Кодер-режим ВКЛ. Телеграм-функции отключены.\n"
-                f"Инструменты: {names}\n"
-                f"Корень: {tools_module.CODER_ROOT}\n"
-                "Выключить: /coder off",
+                l10n.t(
+                    "coder_on_msg",
+                    names=names,
+                    root=tools_module.CODER_ROOT,
+                ),
             )
             return
         SESSIONS.cancel(chat_id, reason="кодер выключен", logger=logger)
-        await safe_reply(event, "Кодер-режим ВЫКЛ.")
+        await safe_reply(event, l10n.t("coder_off_msg"))
         return
 
     if command and command[0] == "prompt":
         if sender_id not in userbot.OWNER_IDS:
-            await safe_reply(event, "Системный промпт доступен только владельцу.")
+            await safe_reply(event, l10n.t("prompt_owner_only"))
             return
         mode = "coder" if coder_active_for(sender_id, chat_id) else "bot"
         await safe_reply(
@@ -569,7 +683,7 @@ async def handler(event: Any):
 
     if command and command[0] == "settings":
         if sender_id not in userbot.OWNER_IDS:
-            await safe_reply(event, "Настройки доступны только владельцу.")
+            await safe_reply(event, l10n.t("settings_owner_only"))
             return
         try:
             await event.reply(
@@ -581,7 +695,7 @@ async def handler(event: Any):
 
     if command and command[0] in core.VISIBILITY_COMMANDS:
         if sender_id not in userbot.OWNER_IDS:
-            await safe_reply(event, "Переключение доступно только владельцу.")
+            await safe_reply(event, l10n.t("toggle_owner_only"))
             return
         text_out, changed = core.apply_visibility_command(
             command, chat_id, reasoning_hidden, tools_hidden
@@ -593,7 +707,7 @@ async def handler(event: Any):
 
     if command:
         if command[0] in core.OWNER_COMMANDS and sender_id not in userbot.OWNER_IDS:
-            await safe_reply(event, "Команда доступна только владельцу.")
+            await safe_reply(event, l10n.t("command_owner_only"))
             return
         resp = core.handle_command_state(
             command,
@@ -605,7 +719,7 @@ async def handler(event: Any):
             userbot.GROUP_HISTORY_LIMIT,
             userbot.DANYAPI_MODEL,
             userbot.MODELS,
-            BOT_HELP_TEXT,
+            l10n.t("help_text"),
             task_text=TASKS.report(chat_id),
         )
         if resp is not None:
@@ -759,7 +873,7 @@ async def handler(event: Any):
             TASKS.finish(
                 chat_id,
                 core.TASK_INTERRUPTED,
-                reason="прерван новым запросом",
+                reason=l10n.t("task_reason_interrupted"),
                 token=record.get("token"),
             )
             raise
@@ -797,7 +911,7 @@ async def handler(event: Any):
     except userbot.HANDLER_ERRORS:
         logger.exception("Бот: ошибка генерации ответа")
         if not delivery.get("delivered"):
-            await safe_reply(event, core.ERROR_NOTICE)
+            await safe_reply(event, l10n.t("error_notice"))
 
 
 def _settings_rows(chat_id) -> InlineKeyboardMarkup:
@@ -805,36 +919,39 @@ def _settings_rows(chat_id) -> InlineKeyboardMarkup:
         inline_keyboard=[
             [
                 InlineKeyboardButton(
-                    text=f"Модель: {_current_model_label(chat_id)}",
+                    text=l10n.t("btn_model", model=_current_model_label(chat_id)),
                     callback_data="settings:model",
                 )
             ],
             [
                 InlineKeyboardButton(
-                    text=f"Рассуждения: {_state_label(chat_id, reasoning_hidden)}",
+                    text=l10n.t(
+                        "btn_reasoning",
+                        state=_state_label(chat_id, reasoning_hidden),
+                    ),
                     callback_data="settings:reasoning",
                 )
             ],
             [
                 InlineKeyboardButton(
-                    text=f"Инструменты: {_state_label(chat_id, tools_hidden)}",
+                    text=l10n.t("btn_tools", state=_state_label(chat_id, tools_hidden)),
                     callback_data="settings:tools",
                 )
             ],
             [
                 InlineKeyboardButton(
-                    text=f"Кодер-режим: {_on_off_label(chat_id, coder_chats)}",
+                    text=l10n.t("btn_coder", state=_on_off_label(chat_id, coder_chats)),
                     callback_data="settings:coder",
                 )
             ],
             [
                 InlineKeyboardButton(
-                    text="Очистить контекст", callback_data="settings:clear"
+                    text=l10n.t("btn_clear_context"), callback_data="settings:clear"
                 )
             ],
             [
                 InlineKeyboardButton(
-                    text="Системный промпт", callback_data="settings:prompt"
+                    text=l10n.t("btn_system_prompt"), callback_data="settings:prompt"
                 )
             ],
         ]
@@ -861,12 +978,14 @@ def _model_rows(chat_id) -> InlineKeyboardMarkup:
         rows.append(
             [
                 InlineKeyboardButton(
-                    text=f"Ещё {hidden} (список /models)",
+                    text=l10n.t("btn_more_models", n=hidden),
                     callback_data="settings:models",
                 )
             ]
         )
-    rows.append([InlineKeyboardButton(text="Назад", callback_data="settings:main")])
+    rows.append(
+        [InlineKeyboardButton(text=l10n.t("btn_back"), callback_data="settings:main")]
+    )
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
@@ -899,11 +1018,11 @@ def _current_model_label(chat_id):
 
 
 def _state_label(chat_id, hidden) -> str:
-    return "скрыто" if chat_id in hidden else "видно"
+    return l10n.t("state_hidden") if chat_id in hidden else l10n.t("state_visible")
 
 
 def _on_off_label(chat_id, active) -> str:
-    return "вкл" if chat_id in active else "выкл"
+    return l10n.t("state_on") if chat_id in active else l10n.t("state_off")
 
 
 def _settings_text(chat_id, is_private=None):
@@ -912,13 +1031,13 @@ def _settings_text(chat_id, is_private=None):
     )
     ctx_len = len(chat_history.get(chat_id, deque()))
     return (
-        "Настройки / Settings\n"
-        f"Модель / Model: {_current_model_label(chat_id)}\n"
-        f"Рассуждения / Reasoning: {_state_label(chat_id, reasoning_hidden)}\n"
-        f"Инструменты / Tools: {_state_label(chat_id, tools_hidden)}\n"
-        f"Кодер-режим / Coder: {_on_off_label(chat_id, coder_chats)}\n"
-        f"Контекст / Context: {ctx_len}/{limit}\n"
-        f"Задача / Task: {core.task_state_label(TASKS.get(chat_id))}"
+        f"{l10n.t('settings_title')}\n"
+        f"{l10n.t('model_label')}: {_current_model_label(chat_id)}\n"
+        f"{l10n.t('reasoning_label')}: {_state_label(chat_id, reasoning_hidden)}\n"
+        f"{l10n.t('tools_label')}: {_state_label(chat_id, tools_hidden)}\n"
+        f"{l10n.t('coder_label')}: {_on_off_label(chat_id, coder_chats)}\n"
+        f"{l10n.t('context_label')}: {ctx_len}/{limit}\n"
+        f"{l10n.t('task_label')}: {core.task_state_label(TASKS.get(chat_id))}"
     )
 
 
@@ -938,18 +1057,54 @@ async def _edit_settings(event, chat_id, text=None, buttons=None) -> None:
 
 
 async def callback_handler(event: Any):
+    user = getattr(event, "from_user", None)
+    if user is None:
+        message = getattr(event, "_query", None)
+        user = getattr(message, "from_user", None)
+    sender_id = getattr(event, "sender_id", 0) or 0
+    token = l10n.set_current_lang(l10n.resolve_user_lang(user, sender_id))
+    try:
+        await _callback_handler_impl(event)
+    finally:
+        l10n.reset_current_lang(token)
+
+
+async def _apply_lang(event: Any, arg: str) -> None:
+    sender_id = event.sender_id
+    if arg == "auto":
+        storage.clear_user_lang(sender_id)
+        lang = l10n.detect_lang(getattr(event, "from_user", None))
+        l10n.set_current_lang(lang)
+        text = l10n.t("lang_auto_saved")
+    elif arg in l10n.SUPPORTED_LANGS:
+        storage.set_user_lang(sender_id, arg)
+        l10n.set_current_lang(arg)
+        text = l10n.t("lang_saved", name=LANG_NAMES.get(arg, arg))
+    else:
+        await _answer(event, l10n.t("unknown_action"), alert=True)
+        return
+    with contextlib.suppress(RPCError, OSError, ValueError, TypeError, OverflowError):
+        await event.edit(text)
+    await _answer(event, text)
+
+
+async def _callback_handler_impl(event: Any):
     chat_id = event.chat_id
     if chat_id is None:
-        return
-    if event.sender_id not in userbot.OWNER_IDS:
-        await _answer(event, "Настройки доступны только владельцу.", alert=True)
         return
     data = event.data
     if isinstance(data, bytes):
         data = data.decode("utf-8", errors="replace")
-    parts = str(data or "").split(":", 2)
+    raw_data = str(data or "")
+    if raw_data.startswith("lang:"):
+        await _apply_lang(event, raw_data.split(":", 1)[1].strip())
+        return
+    parts = raw_data.split(":", 2)
     action = parts[1].strip() if len(parts) > 1 else ""
     arg = parts[2].strip() if len(parts) > 2 else ""
+    if event.sender_id not in userbot.OWNER_IDS:
+        await _answer(event, l10n.t("settings_owner_only"), alert=True)
+        return
     if action == "reasoning":
         await _toggle(chat_id, reasoning_hidden)
         save_state()
@@ -958,7 +1113,7 @@ async def callback_handler(event: Any):
         save_state()
     elif action == "coder":
         if not event.is_private:
-            await _answer(event, "Кодер-режим доступен только в ЛС.", alert=True)
+            await _answer(event, l10n.t("coder_dm_only"), alert=True)
             return
         await _toggle(chat_id, coder_chats)
         save_state()
@@ -977,18 +1132,20 @@ async def callback_handler(event: Any):
     elif action == "pick" and arg:
         picked = _resolve_picked_model(arg)
         if picked is None:
-            await _answer(event, "Модель больше недоступна.", alert=True)
+            await _answer(event, l10n.t("model_unavailable"), alert=True)
             await _edit_settings(event, chat_id)
             return
         async with ctx_lock:
             model_overrides[chat_id] = picked
         save_state()
-        await _answer(event, "Модель обновлена.")
+        await _answer(event, l10n.t("model_updated"))
         await _edit_settings(event, chat_id)
         return
     elif action == "model":
-        await _answer(event, "Выбор модели.")
-        await _edit_settings(event, chat_id, "Модель / Model:", _model_rows(chat_id))
+        await _answer(event, l10n.t("model_select"))
+        await _edit_settings(
+            event, chat_id, l10n.t("model_title"), _model_rows(chat_id)
+        )
         return
     elif action == "models":
         await _answer(event)
@@ -1012,10 +1169,92 @@ async def callback_handler(event: Any):
             ),
         )
     else:
-        await _answer(event, "Неизвестное действие.", alert=True)
+        await _answer(event, l10n.t("unknown_action"), alert=True)
         return
-    await _answer(event, "Готово.")
+    await _answer(event, l10n.t("done"))
     await _edit_settings(event, chat_id)
+
+
+def _inline_results(query_text: str, answer: str) -> list:
+    text = answer.strip() or l10n.t("inline_error")
+    first_line = next((line.strip() for line in text.splitlines() if line.strip()), "")
+    title = first_line[:96] or l10n.t("inline_description")
+    return [
+        InlineQueryResultArticle(
+            id="answer",
+            title=title,
+            description=query_text[:120] or l10n.t("inline_description"),
+            input_message_content=InputTextMessageContent(
+                message_text=text[:INLINE_RESULT_CHARS]
+            ),
+        )
+    ]
+
+
+async def inline_handler(event: Any):
+    user = getattr(event, "from_user", None)
+    token = l10n.set_current_lang(l10n.detect_lang(user))
+    try:
+        await _inline_handler_impl(event)
+    finally:
+        l10n.reset_current_lang(token)
+
+
+async def _inline_handler_impl(event: Any):
+    if not userbot.INLINE_MODE:
+        return
+    query_text = (event.query or "").strip()
+    client = get_bot_client()
+    if not query_text:
+        results = [
+            InlineQueryResultArticle(
+                id="empty",
+                title=l10n.t("inline_empty"),
+                description=l10n.t("inline_description"),
+                input_message_content=InputTextMessageContent(
+                    message_text=l10n.t("inline_empty")
+                ),
+            )
+        ]
+        with contextlib.suppress(RPCError, OSError, ValueError, TypeError):
+            await client.answer_inline(event.id, results, cache_time=1)
+        return
+    if len(query_text) > INLINE_MAX_LEN:
+        query_text = query_text[:INLINE_MAX_LEN]
+    chat_id = event.sender_id
+    model = model_overrides.get(chat_id, userbot.DANYAPI_MODEL)
+    try:
+        answer = await userbot.inline_answer(query_text, model)
+    except userbot.HANDLER_ERRORS:
+        logger.exception("Бот: ошибка inline-запроса")
+        answer = l10n.t("inline_error")
+    results = _inline_results(query_text, answer)
+    with contextlib.suppress(RPCError, OSError, ValueError, TypeError):
+        await client.answer_inline(event.id, results, cache_time=INLINE_CACHE_TIME)
+
+
+async def business_connection_handler(event: Any) -> None:
+    user = getattr(event, "user", None)
+    token = l10n.set_current_lang(l10n.detect_lang(user))
+    try:
+        storage.save_business_connection(
+            event.id, event.user_chat_id or 0, event.is_enabled
+        )
+        if event.is_enabled:
+            business_connections[event.id] = event.user_chat_id or 0
+            logger.info(
+                "Бизнес-подключение %s включено (чат %s)", event.id, event.user_chat_id
+            )
+            if event.user_chat_id:
+                with contextlib.suppress(RPCError, OSError, ValueError, TypeError):
+                    await get_bot_client().bot.send_message(
+                        event.user_chat_id, l10n.t("business_welcome")
+                    )
+        else:
+            business_connections.pop(event.id, None)
+            logger.info("Бизнес-подключение %s выключено", event.id)
+    finally:
+        l10n.reset_current_lang(token)
 
 
 async def _proxy_candidates():
@@ -1085,6 +1324,7 @@ async def start_bot():
 
     load_state()
     load_history()
+    business_connections.update(storage.load_business_connections())
 
     candidates = await _proxy_candidates()
     if not candidates:
