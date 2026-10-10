@@ -1,4 +1,5 @@
 import asyncio
+import base64
 import contextlib
 import json
 import logging
@@ -114,8 +115,8 @@ CODER_SYSTEM_PROMPT = _env_str(
     "CODER_SYSTEM_PROMPT",
     "Ты - DanyBOT в режиме автономного ИИ-агента и работаешь самостоятельно. "
     "Доступны инструменты read_file, write_file, edit_file, list_dir, "
-    "search_files, execute_script, run_shell, upload_files, web_search, fetch_url, "
-    "get_time, "
+    "search_files, execute_script, run_shell, upload_files, browser, web_search, "
+    "fetch_url, get_time, "
     "memory_remember, memory_recall, memory_forget, memory_list, "
     "save_skill, load_skill, list_skills, delete_skill, run_subagent. "
     "Правила цикла: задача считается выполненной только когда ты реально всё "
@@ -946,6 +947,37 @@ async def get_sender_label(event):
     return full or str(event.sender_id)
 
 
+IMAGE_MEDIA_TYPES = ("image/png", "image/jpeg", "image/jpg", "image/webp", "image/gif")
+MAX_IMAGE_BYTES = 8_000_000
+
+
+async def build_image_content(event):
+    message = event.message
+    if message is None:
+        return ""
+    try:
+        media = message.photo or message.document
+    except (AttributeError, TypeError):
+        media = None
+    if media is None:
+        return ""
+    mime = (getattr(media, "mime_type", None) or "image/jpeg").lower()
+    if mime not in IMAGE_MEDIA_TYPES:
+        return ""
+    try:
+        data = await get_client().download_media(message, file=bytes)
+    except (RPCError, OSError, ValueError):
+        return ""
+    if not data:
+        return ""
+    if len(data) > MAX_IMAGE_BYTES:
+        data = data[:MAX_IMAGE_BYTES]
+    if mime == "image/jpg":
+        mime = "image/jpeg"
+    b64 = base64.b64encode(data).decode("ascii")
+    return f"data:{mime};base64,{b64}"
+
+
 async def fetch_live_messages(chat_id, limit, client=None):
     cli = client if client is not None else get_client()
     try:
@@ -1073,10 +1105,15 @@ async def handler(event: Any):
 
 async def _handler_impl(event: Any):
     message = event.message
-    if not message or not message.message:
+    if not message:
         return
 
-    text = message.message
+    text = message.message or ""
+    has_image = bool(
+        getattr(message, "photo", None) or getattr(message, "document", None)
+    )
+    if not text and not has_image:
+        return
     msg_id = message.id
     chat_id = event.chat_id
     if chat_id is None:
@@ -1093,7 +1130,8 @@ async def _handler_impl(event: Any):
     is_private = event.is_private
     if is_private and await _sender_is_bot(event):
         return
-    triggered = bool(TRIGGER_RE.search(text))
+    image_url = await build_image_content(event)
+    triggered = bool(TRIGGER_RE.search(text)) or bool(image_url)
     now = time.monotonic()
 
     try:
@@ -1256,7 +1294,7 @@ async def _handler_impl(event: Any):
     replied_text = await core.fetch_replied_text(message)
     prompt = core.compose_prompt(prompt, replied_text, MAX_REQUEST_LEN)
 
-    if not prompt:
+    if not prompt and not image_url:
         return
 
     if len(prompt) > MAX_REQUEST_LEN:
@@ -1280,6 +1318,18 @@ async def _handler_impl(event: Any):
         async with ctx_lock:
             cached = list(chat_history.get(chat_id, []))
         live = cached if cached else [{"role": "user", "content": prompt}]
+    if image_url:
+        caption = prompt or "Что на изображении?"
+        vision_content: list[dict[str, Any]] = [
+            {"type": "text", "text": caption},
+            {"type": "image_url", "image_url": {"url": image_url}},
+        ]
+        for i in range(len(live) - 1, -1, -1):
+            if live[i].get("role") == "user":
+                live[i] = {"role": "user", "content": vision_content}
+                break
+        else:
+            live.append({"role": "user", "content": vision_content})
     messages = [{"role": "system", "content": system_fn(chat_id)}, *live]
 
     if is_self:
