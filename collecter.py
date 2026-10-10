@@ -7,7 +7,9 @@ import tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parent
 
-XML_ILLEGAL_RE = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x84\x86-\x9f\ufdd0-\ufddf\ufffe\uffff]")
+XML_ILLEGAL_RE = re.compile(
+    "[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x84\x86-\x9f\ufdd0-\ufddf\ufffe\uffff]"
+)
 
 
 def xml_escape(text):
@@ -16,7 +18,12 @@ def xml_escape(text):
 
 def xml_attr(value):
     escaped = xml_escape(value)
-    escaped = escaped.replace('"', "&quot;").replace("\t", "&#9;").replace("\n", "&#10;").replace("\r", "&#13;")
+    escaped = (
+        escaped.replace('"', "&quot;")
+        .replace("\t", "&#9;")
+        .replace("\n", "&#10;")
+        .replace("\r", "&#13;")
+    )
     return f'"{escaped}"'
 
 
@@ -56,7 +63,22 @@ IGNORE_PATTERNS = {
     "kubeconfig.*",
 }
 
-EXCLUDE_EXTS = {".pyc", ".db", ".cache", ".wasm", ".exe", ".dll", ".so", ".obj", ".pem", ".key", ".p12", ".pfx", ".ovpn", ".ppk"}
+EXCLUDE_EXTS = {
+    ".pyc",
+    ".db",
+    ".cache",
+    ".wasm",
+    ".exe",
+    ".dll",
+    ".so",
+    ".obj",
+    ".pem",
+    ".key",
+    ".p12",
+    ".pfx",
+    ".ovpn",
+    ".ppk",
+}
 
 EXCLUDE_NAME_GLOBS = {
     "*.log",
@@ -171,7 +193,13 @@ def _load_ignore_files(root: pathlib.Path) -> list[list[str]]:
             lines = candidate.read_text(encoding="utf-8", errors="replace").splitlines()
         except OSError:
             continue
-        patterns.append([line.strip() for line in lines if line.strip() and not line.startswith("#")])
+        patterns.append(
+            [
+                line.strip()
+                for line in lines
+                if line.strip() and not line.startswith("#")
+            ]
+        )
     return patterns
 
 
@@ -242,11 +270,15 @@ def main():
 
     tmp_fd, tmp_name = None, None
     try:
-        tmp_fd, tmp_name = tempfile.mkstemp(dir=str(root), prefix="collected.", suffix=".tmp")
+        tmp_fd, tmp_name = tempfile.mkstemp(
+            dir=str(root), prefix="collected.", suffix=".tmp"
+        )
         with os.fdopen(tmp_fd, "w", encoding="utf-8", newline="\n") as handle:
             tmp_fd = None
             handle.write('<?xml version="1.0" encoding="UTF-8"?>\n')
-            handle.write(f"<collection source={xml_attr(str(root))} files={xml_attr(str(len(files)))} totalSize={xml_attr(str(total_size))}>\n")
+            handle.write(
+                f"<collection source={xml_attr(str(root))} files={xml_attr(str(len(files)))} totalSize={xml_attr(str(total_size))}>\n"
+            )
             for fp in files:
                 rel = fp.relative_to(root).as_posix()
                 try:
@@ -257,7 +289,9 @@ def main():
                 else:
                     content = read_file_content(fp)
                 header = f"  <file name={xml_attr(rel)} lang={xml_attr(get_lang(fp))} size={xml_attr(str(size))}>"
-                handle.write(f"{header}{xml_escape(sanitize_xml_text(content))}</file>\n")
+                handle.write(
+                    f"{header}{xml_escape(sanitize_xml_text(content))}</file>\n"
+                )
             handle.write("</collection>\n")
         os.replace(tmp_name, out_path)
         tmp_name = None

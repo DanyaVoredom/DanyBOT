@@ -191,12 +191,14 @@ def patch_paths(testcase):
         (proxies, "RAW_CACHE_FILE"),
         (storage, "DATA_DIR"),
         (storage, "DB_PATH"),
+        (tools_module, "CODER_ROOT"),
     ):
         saved.append((mod, attr, getattr(mod, attr)))
     proxies.CACHE_FILE = tmp / "working_proxies.json"
     proxies.RAW_CACHE_FILE = tmp / "proxy_cache.txt"
     storage.DATA_DIR = _shared_db_path().parent
     storage.DB_PATH = _shared_db_path()
+    tools_module.CODER_ROOT = tmp
     storage.reset_cache()
     storage.wipe()
 
@@ -2545,7 +2547,9 @@ class StreamToolsTest(BotTestCase):
         fake_ai = self.install_ai([[error], [error], [error], [error]])
         with (
             mock.patch.object(core, "AI_RETRY_ATTEMPTS", 3),
+            mock.patch.object(core, "RL_RETRY_ATTEMPTS", 3),
             mock.patch.object(core, "retry_delay", lambda _attempt: 0),
+            mock.patch.object(core, "rate_limit_delay", lambda _attempt: 0),
             self.assertRaises(APIError),
         ):
             asyncio.run(
@@ -7524,6 +7528,9 @@ class BotHandlerTest(BotTestCase):
     def test_coder_off_cancels_running_request(self):
         self.addCleanup(bot.SESSIONS.cancel_all)
         self.addCleanup(bot.coder_chats.clear)
+        original_sessions = bot.SESSIONS
+        bot.SESSIONS = core.SessionRegistry()
+        self.addCleanup(setattr, bot, "SESSIONS", original_sessions)
         bot.coder_chats.add(77)
         started = asyncio.Event()
         finished = []
@@ -7564,6 +7571,9 @@ class BotHandlerTest(BotTestCase):
     def test_coder_toggle_button_cancels_running_request(self):
         self.addCleanup(bot.SESSIONS.cancel_all)
         self.addCleanup(bot.coder_chats.clear)
+        original_sessions = bot.SESSIONS
+        bot.SESSIONS = core.SessionRegistry()
+        self.addCleanup(setattr, bot, "SESSIONS", original_sessions)
         bot.coder_chats.add(88)
         started = asyncio.Event()
         finished = []
@@ -12613,6 +12623,9 @@ class BusinessModeTest(BotTestCase):
         self.assertEqual(len(seen), 1)
 
     def test_business_message_skips_language_picker(self):
+        self.enterContext(
+            mock.patch.object(bot, "get_bot_client", return_value=_FakeBotClient())
+        )
         message = _aiogram_message().model_copy(
             update={"business_connection_id": "bc10"}
         )

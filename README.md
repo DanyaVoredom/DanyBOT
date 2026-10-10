@@ -1,0 +1,88 @@
+# DanyBOT
+
+DanyBOT is a Telegram assistant that runs as a Telegram userbot, a regular Telegram bot, or both. It connects to an OpenAI-compatible API and supports streamed replies, tool calls, configurable prompts, and persistent chat state.
+
+## Features
+
+- Telegram userbot via Telethon and Telegram bot via aiogram
+- OpenAI-compatible API configuration, including DanyAPI and DeepSeek models
+- Streaming responses, per-chat model and reasoning settings, and Russian/English localization
+- Optional tools for web lookup, file operations, shell commands, memory, skills, and subagents
+- Proxy support and configurable Telegram data center selection
+- SQLite-backed state and history
+- Environment-based configuration
+
+## Requirements
+
+- Python 3.14
+- Telegram API credentials from [my.telegram.org](https://my.telegram.org/) for the userbot
+- An API endpoint and key compatible with the OpenAI chat completions API
+- A Telegram bot token from [@BotFather](https://t.me/BotFather) when bot mode is enabled
+
+## Setup
+
+```bash
+git clone https://github.com/FANATFANATA/DanyBOT.git
+cd DanyBOT
+python -m venv .venv
+```
+
+Activate the virtual environment, then install dependencies and create the configuration file:
+
+```bash
+python -m pip install -r requirements.txt
+cp .env.example .env
+```
+
+On Windows, use `Copy-Item .env.example .env` instead of `cp`.
+
+Set at least `API_ID`, `API_HASH`, `DANYAPI_URL`, `DANYAPI_MODEL`, and `DANYAPI_KEY` in `.env`. Set `SESSION_NAME` to a desired session filename. Configure `BOT_TOKEN` if `ENABLE_BOT=1`, and set `OWNER_IDS` to the Telegram user IDs that may use owner-only commands and coder tools. Keep `.env` and generated session files private.
+
+Start the application with:
+
+```bash
+python main.py
+```
+
+The first userbot startup may ask for the Telegram login code and two-factor password in the terminal.
+
+## Configuration
+
+All settings are read from `.env`. The complete list of available variables and their defaults is in [`.env.example`](.env.example).
+
+Useful settings:
+
+| Variable | Purpose |
+| --- | --- |
+| `ENABLE_USERBOT` | Enable the Telethon userbot mode |
+| `ENABLE_BOT` | Enable the aiogram bot mode |
+| `BOT_TOKEN` | Telegram bot token |
+| `DANYAPI_URL` | OpenAI-compatible API base URL |
+| `DANYAPI_MODEL` | Default model name |
+| `DANYAPI_KEY` | API key |
+| `OWNER_IDS` | Comma-separated Telegram owner IDs |
+| `PROXY_ENABLED` | Enable proxy configuration |
+| `PROXY_TYPE`, `PROXY_HOST`, `PROXY_PORT` | Proxy connection settings |
+| `CODER_ROOT` | Default working directory for coder tools |
+| `CONTRACT_ENABLED`, `CONTRACT_URL` | Load optional agent instructions |
+
+## Commands
+
+The bot provides `/help` and `/settings`. Owners can use commands for model selection, history management, tool visibility, reasoning settings, and coder mode. Userbot message triggers and available commands are configurable through the application prompts and environment settings.
+
+Coder mode exposes powerful local tools, including shell and file operations. Enable it only for trusted owners and configure `CODER_ROOT` for the intended working directory.
+
+## Development
+
+Install development dependencies and run the test and static-check suite:
+
+```bash
+python -m pip install -r requirements.txt -r requirements-dev.txt
+python tests.py
+```
+
+GitHub Actions runs the same test runner on pushes and pull requests.
+
+## License
+
+Distributed under the MIT License. See [LICENSE](LICENSE).

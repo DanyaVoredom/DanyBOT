@@ -129,17 +129,13 @@ def retry_after_seconds(exc: BaseException) -> float | None:
     return None
 
 
-def retry_policy(
-    exc: BaseException, attempt: int
-) -> tuple[int, float]:
+def retry_policy(exc: BaseException, attempt: int) -> tuple[int, float]:
     if is_rate_limit_error(exc):
-        attempt_no = attempt + 1
         delay = rate_limit_delay(attempt)
         header = retry_after_seconds(exc)
         if header is not None:
             delay = max(delay, min(header, RL_RETRY_MAX_DELAY))
         return RL_RETRY_ATTEMPTS, delay
-    attempt_no = attempt + 1
     return AI_RETRY_ATTEMPTS, retry_delay(attempt)
 
 

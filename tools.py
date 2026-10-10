@@ -762,9 +762,7 @@ FILE_TOOLS: list[dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "upload_files",
-            "description": (
-                "Загрузить файлы с сервера в текущий чат Telegram"
-            ),
+            "description": "Загрузить файлы с сервера в текущий чат Telegram",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -1663,7 +1661,7 @@ def _scan_files(
     visited = 0
     skipped_big = 0
     note = ""
-    candidates = [root] if root.is_file() else root.rglob(glob_pat)
+    candidates = [root] if root.is_file() else sorted(root.rglob(glob_pat))
     for item in candidates:
         if stop.is_set():
             return matches, note or "остановлено по таймауту"
@@ -1883,7 +1881,7 @@ MAX_UPLOAD_FILES = 10
 async def _tool_upload_files(arguments, chat_id, client, stats, unrestricted=False):
     if client is None:
         return "Нет активного клиента для отправки файлов."
-    target = _int_arg(arguments, "chat_id", int(chat_id or 0), -10**15, 10**15)
+    target = _int_arg(arguments, "chat_id", int(chat_id or 0), -(10**15), 10**15)
     if not target:
         return "Не указан chat_id."
     caption = _str_arg(arguments, "caption")
@@ -1920,9 +1918,7 @@ async def _tool_upload_files(arguments, chat_id, client, stats, unrestricted=Fal
     sent: list[str] = []
     try:
         if len(resolved) == 1:
-            await client.send_file(
-                target, str(resolved[0]), caption=caption or None
-            )
+            await client.send_file(target, str(resolved[0]), caption=caption or None)
             sent.append(resolved[0].name)
         else:
             await client.send_file(
