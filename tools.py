@@ -785,6 +785,7 @@ CODER_TOOL_NAMES = (
     *FILE_TOOL_NAMES,
     *MEMORY_TOOL_NAMES,
     "run_shell",
+    "run_subagent",
     "web_search",
     "fetch_url",
     "get_time",
