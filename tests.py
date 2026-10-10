@@ -101,7 +101,7 @@ def log_open():
     global _log_lines
     _log_lines = [
         (
-            f"DanyBOT self-check :: {time.strftime('%Y-%m-%d %H:%M:%S')}\n"
+            f"VibeBot self-check :: {time.strftime('%Y-%m-%d %H:%M:%S')}\n"
             f"python {sys.version.split()[0]} :: {sys.platform}\n"
             f"cwd: {PROJECT_DIR}\n"
         ),
@@ -608,8 +608,8 @@ class HandleCommandsTest(unittest.TestCase):
 class StripRoleTagTest(unittest.TestCase):
     def test_cases(self):
         cases = {
-            "DanyBOT: ответ": "ответ",
-            "danybot: x": "x",
+            "VibeBot: ответ": "ответ",
+            "vibebot: x": "x",
             "[user] q": "q",
             "[SYSTEM] z": "z",
             "обычный текст": "обычный текст",
@@ -1557,7 +1557,7 @@ class BotCommandsTest(BotTestCase):
         ("/tools off", ("tools", False)),
         ("/tools", ("tools_status", None)),
         ("/prompt", ("prompt", None)),
-        ("/help@DanyBOTAPI_bot", ("help", None)),
+        ("/help@VibeBotAPI_bot", ("help", None)),
         ("  /SETTINGS  ", ("settings", None)),
     ]
 
@@ -7781,7 +7781,7 @@ class CoderModeTest(BotTestCase):
         saved = tools_module.CODER_ROOT
         self.addCleanup(setattr, tools_module, "CODER_ROOT", saved)
         tools_module.CODER_ROOT = tmp
-        (tmp / "DanyBOT").mkdir(parents=True, exist_ok=True)
+        (tmp / "VibeBot").mkdir(parents=True, exist_ok=True)
 
     def test_aliases_parse(self):
         self.assertIsNone(userbot.handle_commands(".db coder on"))
@@ -7846,7 +7846,7 @@ class CoderModeTest(BotTestCase):
                 self.assertEqual(bot._strip_trigger(text, bot.NO_TEXT_TRIGGER), text)
 
     def test_paths_are_not_confined_to_root(self):
-        inside, err = tools_module._resolve_path("DanyBOT/tools.py")
+        inside, err = tools_module._resolve_path("VibeBot/tools.py")
         self.assertEqual(err, "")
         self.assertTrue(str(inside).startswith(str(tools_module.CODER_ROOT)))
         outside, err2 = tools_module._resolve_path("/etc/passwd")
@@ -7911,10 +7911,10 @@ class CoderModeTest(BotTestCase):
     def test_execute_script_cwd_inside_root(self):
         result = _owner_tool(
             "execute_script",
-            {"code": "import os\nprint(os.getcwd())", "cwd": "DanyBOT"},
+            {"code": "import os\nprint(os.getcwd())", "cwd": "VibeBot"},
             -100,
         )
-        self.assertIn("DanyBOT", result)
+        self.assertIn("VibeBot", result)
 
     def test_coder_prompt_mentions_every_tool(self):
         names = {t["function"]["name"] for t in tools_module.CODER_TOOLS}
@@ -8462,10 +8462,10 @@ class UserbotHelpersTest(BotTestCase):
 class BotModuleTest(BotTestCase):
     def test_mention_helpers(self):
         saved = bot.bot_username
-        bot.bot_username = "DanyBOTAPI_bot"
+        bot.bot_username = "VibeBotAPI_bot"
         self.addCleanup(setattr, bot, "bot_username", saved)
-        self.assertTrue(bot._is_mentioned("hey @DanyBOTAPI_bot hi"))
-        self.assertEqual(bot._strip_mention("hey @DanyBOTAPI_bot hi"), "hey  hi")
+        self.assertTrue(bot._is_mentioned("hey @VibeBotAPI_bot hi"))
+        self.assertEqual(bot._strip_mention("hey @VibeBotAPI_bot hi"), "hey  hi")
 
     def test_mention_none_without_username(self):
         saved = bot.bot_username
@@ -12412,7 +12412,7 @@ class LanguageFlowTest(BotHandlerTest):
         storage.set_user_lang(85, "en")
         event = self._group_event("/help", chat_id=709, is_private=True, sender_id=85)
         self._run(event)
-        self.assertIn("DanyBOT - commands:", event.sent[0])
+        self.assertIn("VibeBot - commands:", event.sent[0])
 
     def test_stored_language_applied_to_settings(self):
         storage.set_user_lang(self.OWNER, "en")
@@ -13398,7 +13398,7 @@ def print_summary(unit_result, lint_results):
 
 def main(argv=None):
     _reconfigure_stdio()
-    parser = argparse.ArgumentParser(description="DanyBOT self-check runner")
+    parser = argparse.ArgumentParser(description="VibeBot self-check runner")
     parser.add_argument("--skip-unit", action="store_true")
     parser.add_argument("--skip-lint", action="store_true")
     parser.add_argument("--jobs", type=int, default=0)

@@ -124,7 +124,7 @@ def cache_key(messages: list[dict[str, Any]], model: str) -> str:
 
 _T = {
     "help_text": (
-        "DanyBOT - commands:\n"
+        "VibeBot - commands:\n"
         "/help /start - help\n"
         "/clear - clear context\n"
         "/settings - settings\n"
@@ -221,9 +221,9 @@ _T = {
     "vis_hidden": "hidden",
     "vis_shown": "shown",
     "round_limit_note": "Stopped: tool round limit reached ({limit}).",
-    "inline_placeholder": "Ask DanyBOT anything...",
+    "inline_placeholder": "Ask VibeBot anything...",
     "inline_description": "AI assistant",
-    "inline_empty": "Type a question for DanyBOT",
+    "inline_empty": "Type a question for VibeBot",
     "inline_error": "Error generating response",
     "inline_too_long": "Query too long (max {limit} chars)",
     "lang_pick_title": "Choose your language:",
@@ -279,7 +279,7 @@ _T = {
 
 _RU = {
     "help_text": (
-        "DanyBOT - команды:\n"
+        "VibeBot - команды:\n"
         "/help /start - справка\n"
         "/clear - очистить контекст\n"
         "/settings - настройки\n"
@@ -376,9 +376,9 @@ _RU = {
     "vis_hidden": "скрыты",
     "vis_shown": "показаны",
     "round_limit_note": "Остановлено: достигнут лимит раундов инструментов ({limit}).",
-    "inline_placeholder": "Спроси DanyBOT что угодно...",
+    "inline_placeholder": "Спроси VibeBot что угодно...",
     "inline_description": "ИИ ассистент",
-    "inline_empty": "Напиши вопрос для DanyBOT",
+    "inline_empty": "Напиши вопрос для VibeBot",
     "inline_error": "Ошибка генерации ответа",
     "inline_too_long": "Запрос слишком длинный (макс. {limit} символов)",
     "lang_pick_title": "Выбери язык:",
@@ -434,7 +434,7 @@ _RU = {
 
 _UK = {
     "help_text": (
-        "DanyBOT - команди:\n"
+        "VibeBot - команди:\n"
         "/help /start - довідка\n"
         "/clear - очистити контекст\n"
         "/settings - налаштування\n"
@@ -519,9 +519,9 @@ _UK = {
     "vis_hidden": "приховані",
     "vis_shown": "показані",
     "round_limit_note": "Зупинено: досягнуто ліміту раундів інструментів ({limit}).",
-    "inline_placeholder": "Запитай DanyBOT що завгодно...",
+    "inline_placeholder": "Запитай VibeBot що завгодно...",
     "inline_description": "ШІ асистент",
-    "inline_empty": "Напиши запит для DanyBOT",
+    "inline_empty": "Напиши запит для VibeBot",
     "inline_error": "Помилка генерації відповіді",
     "inline_too_long": "Запит занадто довгий (макс. {limit} символів)",
     "business_connected": "Бізнес-режим підключено.",
@@ -563,7 +563,7 @@ _UK = {
 
 _ES = {
     "help_text": (
-        "DanyBOT - comandos:\n"
+        "VibeBot - comandos:\n"
         "/help /start - ayuda\n"
         "/clear - limpiar contexto\n"
         "/settings - ajustes\n"
@@ -648,9 +648,9 @@ _ES = {
     "vis_hidden": "ocultos",
     "vis_shown": "mostrados",
     "round_limit_note": "Detenido: limite de rondas alcanzado ({limit}).",
-    "inline_placeholder": "Pregunta a DanyBOT...",
+    "inline_placeholder": "Pregunta a VibeBot...",
     "inline_description": "Asistente IA",
-    "inline_empty": "Escribe una pregunta para DanyBOT",
+    "inline_empty": "Escribe una pregunta para VibeBot",
     "inline_error": "Error al generar respuesta",
     "inline_too_long": "Consulta demasiado larga (max. {limit} caracteres)",
     "business_connected": "Modo negocio conectado.",
@@ -692,7 +692,7 @@ _ES = {
 
 _DE = {
     "help_text": (
-        "DanyBOT - Befehle:\n"
+        "VibeBot - Befehle:\n"
         "/help /start - Hilfe\n"
         "/clear - Kontext loeschen\n"
         "/settings - Einstellungen\n"
@@ -777,9 +777,9 @@ _DE = {
     "vis_hidden": "versteckt",
     "vis_shown": "angezeigt",
     "round_limit_note": "Gestoppt: Tool-Runden-Limit erreicht ({limit}).",
-    "inline_placeholder": "Frag DanyBOT alles...",
+    "inline_placeholder": "Frag VibeBot alles...",
     "inline_description": "KI-Assistent",
-    "inline_empty": "Schreibe eine Frage an DanyBOT",
+    "inline_empty": "Schreibe eine Frage an VibeBot",
     "inline_error": "Fehler bei Antwortgenerierung",
     "inline_too_long": "Anfrage zu lang (max. {limit} Zeichen)",
     "business_connected": "Geschaeftsmodus verbunden.",
@@ -821,7 +821,7 @@ _DE = {
 
 _FR = {
     "help_text": (
-        "DanyBOT - commandes:\n"
+        "VibeBot - commandes:\n"
         "/help /start - aide\n"
         "/clear - effacer le contexte\n"
         "/settings - parametres\n"
@@ -906,9 +906,9 @@ _FR = {
     "vis_hidden": "masques",
     "vis_shown": "affiches",
     "round_limit_note": "Arrete: limite de tours d outils atteinte ({limit}).",
-    "inline_placeholder": "Demandez a DanyBOT...",
+    "inline_placeholder": "Demandez a VibeBot...",
     "inline_description": "Assistant IA",
-    "inline_empty": "Ecrivez une question pour DanyBOT",
+    "inline_empty": "Ecrivez une question pour VibeBot",
     "inline_error": "Erreur de generation de reponse",
     "inline_too_long": "Requete trop longue (max. {limit} caracteres)",
     "business_connected": "Mode business connecte.",
@@ -950,7 +950,7 @@ _FR = {
 
 _IT = {
     "help_text": (
-        "DanyBOT - comandi:\n"
+        "VibeBot - comandi:\n"
         "/help /start - aiuto\n"
         "/clear - cancella contesto\n"
         "/settings - impostazioni\n"
@@ -1035,9 +1035,9 @@ _IT = {
     "vis_hidden": "nascosti",
     "vis_shown": "mostrati",
     "round_limit_note": "Fermato: limite round strumenti raggiunto ({limit}).",
-    "inline_placeholder": "Chiedi a DanyBOT...",
+    "inline_placeholder": "Chiedi a VibeBot...",
     "inline_description": "Assistente IA",
-    "inline_empty": "Scrivi una domanda per DanyBOT",
+    "inline_empty": "Scrivi una domanda per VibeBot",
     "inline_error": "Errore generazione risposta",
     "inline_too_long": "Query troppo lunga (max. {limit} caratteri)",
     "business_connected": "Modalita business connessa.",
@@ -1079,7 +1079,7 @@ _IT = {
 
 _PT = {
     "help_text": (
-        "DanyBOT - comandos:\n"
+        "VibeBot - comandos:\n"
         "/help /start - ajuda\n"
         "/clear - limpar contexto\n"
         "/settings - configuracoes\n"
@@ -1164,9 +1164,9 @@ _PT = {
     "vis_hidden": "ocultos",
     "vis_shown": "mostrados",
     "round_limit_note": "Parado: limite de rodadas atingido ({limit}).",
-    "inline_placeholder": "Pergunte ao DanyBOT...",
+    "inline_placeholder": "Pergunte ao VibeBot...",
     "inline_description": "Assistente IA",
-    "inline_empty": "Escreva uma pergunta para DanyBOT",
+    "inline_empty": "Escreva uma pergunta para VibeBot",
     "inline_error": "Erro ao gerar resposta",
     "inline_too_long": "Consulta longa demais (max. {limit} caracteres)",
     "business_connected": "Modo negocio conectado.",
@@ -1208,7 +1208,7 @@ _PT = {
 
 _PL = {
     "help_text": (
-        "DanyBOT - komendy:\n"
+        "VibeBot - komendy:\n"
         "/help /start - pomoc\n"
         "/clear - wyczysc kontekst\n"
         "/settings - ustawienia\n"
@@ -1293,9 +1293,9 @@ _PL = {
     "vis_hidden": "ukryte",
     "vis_shown": "pokazane",
     "round_limit_note": "Zatrzymano: limit rund narzedzi ({limit}).",
-    "inline_placeholder": "Zapytaj DanyBOT...",
+    "inline_placeholder": "Zapytaj VibeBot...",
     "inline_description": "Asystent AI",
-    "inline_empty": "Napisz pytanie dla DanyBOT",
+    "inline_empty": "Napisz pytanie dla VibeBot",
     "inline_error": "Blad generowania odpowiedzi",
     "inline_too_long": "Zapytanie za dlugie (max. {limit} znakow)",
     "business_connected": "Tryb biznesowy polaczony.",
@@ -1337,7 +1337,7 @@ _PL = {
 
 _TR = {
     "help_text": (
-        "DanyBOT - komutlar:\n"
+        "VibeBot - komutlar:\n"
         "/help /start - yardim\n"
         "/clear - baglami temizle\n"
         "/settings - ayarlar\n"
@@ -1422,9 +1422,9 @@ _TR = {
     "vis_hidden": "gizli",
     "vis_shown": "gosterilen",
     "round_limit_note": "Durdu: arac tur limiti ({limit}).",
-    "inline_placeholder": "DanyBOT'a sor...",
+    "inline_placeholder": "VibeBot'a sor...",
     "inline_description": "Yapay zeka asistani",
-    "inline_empty": "DanyBOT icin bir soru yaz",
+    "inline_empty": "VibeBot icin bir soru yaz",
     "inline_error": "Yanit uretim hatasi",
     "inline_too_long": "Sorgu cok uzun (maks. {limit} karakter)",
     "business_connected": "Is modu baglandi.",

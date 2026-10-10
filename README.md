@@ -1,6 +1,6 @@
-# DanyBOT
+# VibeBot
 
-DanyBOT is a Telegram assistant that runs as a Telegram userbot, a regular Telegram bot, or both. It connects to an OpenAI-compatible API and supports streamed replies, tool calls, configurable prompts, and persistent chat state.
+VibeBot is a Telegram assistant that runs as a Telegram userbot, a regular Telegram bot, or both. It connects to an OpenAI-compatible API and supports streamed replies, tool calls, configurable prompts, and persistent chat state.
 
 ## Features
 
