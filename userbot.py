@@ -52,12 +52,12 @@ DANYAPI_MODEL = _env_str("DANYAPI_MODEL", "deepseek-v4.1-flash")
 DANYAPI_KEY = _env_str("DANYAPI_KEY", "danyapi")
 SYSTEM_PROMPT = _env_str(
     "SYSTEM_PROMPT",
-    "Ты - VibeBot, юзербот пользователя DanyaVoredom, работающий в Telegram. "
+    "Ты - DanyBOT, юзербот пользователя DanyaVoredom, работающий в Telegram. "
     "Отвечай максимально кратко и только по делу.",
 )
 SYSTEM_PROMPT_BOT = _env_str(
     "SYSTEM_PROMPT_BOT",
-    "Ты - VibeBot, Telegram-бот. Отвечай максимально кратко и только по делу. "
+    "Ты - DanyBOT, Telegram-бот. Отвечай максимально кратко и только по делу. "
     "Всегда отвечай на том языке, на котором написано последнее сообщение "
     "пользователя.",
 )
@@ -105,7 +105,7 @@ TOOL_MAX_ROUNDS = max(1, _env_int("TOOL_MAX_ROUNDS", 100000))
 REQUEST_TIMEOUT = max(10.0, _env_float("REQUEST_TIMEOUT", 600.0))
 AI_RETRY_ATTEMPTS = max(1, _env_int("AI_RETRY_ATTEMPTS", 5))
 COOLDOWN = max(0.0, _env_float("COOLDOWN", 0.0))
-BOT_NAME = _env_str("BOT_NAME", "VibeBot")
+BOT_NAME = _env_str("BOT_NAME", "DanyBOT")
 SYSTEM_PROMPT_FILE = _env_str("SYSTEM_PROMPT_FILE", "")
 AWAY_ENABLED = _env_bool("AWAY_ENABLED", True)
 AWAY_AFTER = max(60, _env_int("AWAY_AFTER", 3600))
@@ -113,7 +113,7 @@ AWAY_TEXT = _env_str("AWAY_TEXT", "привет. я не в сети. отпра
 
 CODER_SYSTEM_PROMPT = _env_str(
     "CODER_SYSTEM_PROMPT",
-    "Ты - VibeBot в режиме автономного ИИ-агента и работаешь самостоятельно. "
+    "Ты - DanyBOT в режиме автономного ИИ-агента и работаешь самостоятельно. "
     "Доступны инструменты read_file, write_file, edit_file, list_dir, "
     "search_files, execute_script, run_shell, upload_files, browser, web_search, "
     "fetch_url, get_time, "

@@ -488,7 +488,7 @@ def handle_bot_commands(
     return (cmd, None)
 
 
-def strip_role_tag(text: str, bot_name: str = "VibeBot") -> str:
+def strip_role_tag(text: str, bot_name: str = "DanyBOT") -> str:
     low = text.strip().lower()
     if low.startswith(f"{bot_name.lower()}:"):
         return text.split(":", 1)[1].strip()
