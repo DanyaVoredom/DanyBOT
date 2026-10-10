@@ -1130,8 +1130,7 @@ async def _handler_impl(event: Any):
     is_private = event.is_private
     if is_private and await _sender_is_bot(event):
         return
-    image_url = await build_image_content(event)
-    triggered = bool(TRIGGER_RE.search(text)) or bool(image_url)
+    triggered = bool(TRIGGER_RE.search(text))
     now = time.monotonic()
 
     try:
@@ -1276,6 +1275,8 @@ async def _handler_impl(event: Any):
 
     if not triggered:
         return
+
+    image_url = await build_image_content(event)
 
     if (
         COOLDOWN > 0
