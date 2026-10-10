@@ -314,8 +314,44 @@ CONTRACT_DIR_CANDIDATES = (
     Path(__file__).resolve().parent.parent / "cdn",
     Path(__file__).resolve().parent / "cdn",
 )
+CONTRACT_TOKEN = (
+    _env_str("CONTRACT_TOKEN", "")
+    or _env_str("GITHUB_TOKEN", "")
+    or _env_str("GH_TOKEN", "")
+)
+CONTRACT_CREDENTIALS_FILE = _env_str(
+    "CONTRACT_CREDENTIALS_FILE", str(Path.home() / ".git-credentials")
+)
 
 _contract_cache: dict[str, Any] = {"key": None, "text": ""}
+
+
+def _parse_git_credentials():
+    try:
+        text = Path(CONTRACT_CREDENTIALS_FILE).read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return None, None
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line or "://" not in line or "@" not in line:
+            continue
+        scheme, rest = line.split("://", 1)
+        userinfo, host = rest.rsplit("@", 1)
+        if ":" not in userinfo:
+            continue
+        user, password = userinfo.split(":", 1)
+        return user, password
+    return None, None
+
+
+def _contract_auth_headers():
+    if CONTRACT_TOKEN:
+        return {"Authorization": f"Bearer {CONTRACT_TOKEN}"}
+    user, password = _parse_git_credentials()
+    if user and password:
+        raw = f"{user}:{password}".encode("utf-8")
+        return {"Authorization": "Basic " + base64.b64encode(raw).decode("ascii")}
+    return {}
 
 
 def _resolve_contract_dir():
@@ -348,8 +384,9 @@ async def refresh_contract():
     except OSError as exc:
         logger.warning("Не удалось создать кеш контракта: %r", exc)
         return result
+    headers = _contract_auth_headers()
     try:
-        client = httpx.AsyncClient(timeout=30, follow_redirects=True)
+        client = httpx.AsyncClient(timeout=30, follow_redirects=True, headers=headers)
         async with client:
             for name in CONTRACT_FILES:
                 url = f"{CONTRACT_URL}/{name}"
