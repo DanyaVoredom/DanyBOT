@@ -52,7 +52,7 @@ SAFE_CONSTS = {
     "e": math.e,
 }
 
-CODER_ROOT = Path(os.getenv("CODER_ROOT", "/root")).expanduser().resolve()
+AUTONOMOUS_ROOT = Path(os.getenv("AUTONOMOUS_ROOT", "/root")).expanduser().resolve()
 MAX_READ_BYTES = 2_000_000
 MAX_READ_OUTPUT = 60_000
 MAX_WRITE_BYTES = 500_000
@@ -141,10 +141,7 @@ def _subprocess_env() -> dict[str, str]:
 
 
 def _resolve_path(raw):
-    base = CODER_ROOT.resolve()
     candidate = Path(str(raw).strip() if raw else ".")
-    if not candidate.is_absolute():
-        candidate = base / candidate
     candidate = Path(os.path.normpath(str(candidate)))
     try:
         resolved = candidate.resolve()
@@ -675,7 +672,7 @@ TOOLS: list[dict[str, Any]] = [
                     "full_page": {"type": "boolean"},
                     "save_path": {
                         "type": "string",
-                        "description": "Путь для screenshot внутри CODER_ROOT",
+                        "description": "Путь для screenshot внутри AUTONOMOUS_ROOT",
                     },
                 },
                 "required": ["url"],
@@ -830,7 +827,7 @@ FILE_TOOLS: list[dict[str, Any]] = [
     },
 ]
 
-CODER_TOOL_NAMES = (
+AUTONOMOUS_TOOL_NAMES = (
     *FILE_TOOL_NAMES,
     *MEMORY_TOOL_NAMES,
     "run_shell",
@@ -841,10 +838,10 @@ CODER_TOOL_NAMES = (
     "get_time",
 )
 
-CODER_TOOLS: list[dict[str, Any]] = [
+AUTONOMOUS_TOOLS: list[dict[str, Any]] = [
     item
     for item in [*FILE_TOOLS, *TOOLS, *MEMORY_TOOLS]
-    if item["function"]["name"] in CODER_TOOL_NAMES
+    if item["function"]["name"] in AUTONOMOUS_TOOL_NAMES
 ]
 
 BOT_TOOLS: list[dict[str, Any]] = list(TOOLS)
@@ -1047,7 +1044,7 @@ def _clip_process_result(text: str, limit: int) -> str:
 
 def _resolve_workdir(raw_cwd):
     if not raw_cwd:
-        return CODER_ROOT, ""
+        return Path(os.getcwd()), ""
     workdir, err = _resolve_path(raw_cwd)
     if err or workdir is None:
         return None, err
@@ -1307,7 +1304,6 @@ def _browser_guard(url: str) -> str:
 def _run_browser_sync(url, action, selector, value, wait_ms, timeout_ms, full_page, save_path):
     from playwright.sync_api import sync_playwright
 
-    timeout_s = timeout_ms / 1000.0
     with sync_playwright() as p:
         browser = p.chromium.launch(
             headless=True,
@@ -1812,10 +1808,6 @@ async def _tool_list_dir(arguments, chat_id, client, stats, unrestricted=False):
     return head + "\n" + "\n".join(rows)
 
 
-def _is_safe_glob(pattern: str) -> bool:
-    return True
-
-
 def _scan_files(
     root: Path, glob_pat: str, rx, limit: int, stop
 ) -> tuple[list[str], str]:
@@ -1972,8 +1964,6 @@ async def _tool_search_files(arguments, chat_id, client, stats, unrestricted=Fal
     if not path.exists():
         return f"Путь не найден: {path}"
     glob_pat = _str_arg(arguments, "glob") or "*"
-    if not _is_safe_glob(glob_pat):
-        return "Недопустимый glob."
     limit = _int_arg(arguments, "limit", 60, 1, MAX_SEARCH_RESULTS)
     try:
         re.compile(pattern)

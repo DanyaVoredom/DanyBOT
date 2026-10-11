@@ -100,7 +100,6 @@ DM_HISTORY_LIMIT = max(2, _env_int("DM_HISTORY_LIMIT", 100))
 LIVE_HISTORY_LIMIT = max(2, _env_int("LIVE_HISTORY_LIMIT", 50))
 MAX_TOKENS = max(64, _env_int("MAX_TOKENS", 65536))
 MAX_REQUEST_LEN = max(100, _env_int("MAX_REQUEST_LEN", 1000000))
-TOOL_CONTEXT_MESSAGES = max(8, _env_int("TOOL_CONTEXT_MESSAGES", 50))
 TOOL_MAX_ROUNDS = max(1, _env_int("TOOL_MAX_ROUNDS", 100000))
 REQUEST_TIMEOUT = max(10.0, _env_float("REQUEST_TIMEOUT", 600.0))
 AI_RETRY_ATTEMPTS = max(1, _env_int("AI_RETRY_ATTEMPTS", 5))
@@ -111,8 +110,8 @@ AWAY_ENABLED = _env_bool("AWAY_ENABLED", True)
 AWAY_AFTER = max(60, _env_int("AWAY_AFTER", 3600))
 AWAY_TEXT = _env_str("AWAY_TEXT", "привет. я не в сети. отправлено автоматически")
 
-CODER_SYSTEM_PROMPT = _env_str(
-    "CODER_SYSTEM_PROMPT",
+AUTONOMOUS_SYSTEM_PROMPT = _env_str(
+    "AUTONOMOUS_SYSTEM_PROMPT",
     "Ты - DanyBOT в режиме автономного ИИ-агента и работаешь самостоятельно. "
     "Доступны инструменты read_file, write_file, edit_file, list_dir, "
     "search_files, execute_script, run_shell, upload_files, browser, web_search, "
@@ -206,7 +205,7 @@ HISTORY_FILE = "userbot_history"
 MODELS: list[str] = [DANYAPI_MODEL]
 
 model_overrides: dict[int, str] = {}
-coder_chats: set[int] = set()
+autonomous_chats: set[int] = set()
 reasoning_hidden: set[int] = set()
 tools_hidden: set[int] = set()
 reasoning_on: set[int] = set()
@@ -459,8 +458,8 @@ def load_contract():
 
 
 def system_for(chat_id, mode="userbot", with_contract=False):
-    if mode == "coder":
-        base = CODER_SYSTEM_PROMPT
+    if mode == "autonomous":
+        base = AUTONOMOUS_SYSTEM_PROMPT
     elif mode == "bot":
         base = SYSTEM_PROMPT_BOT
     else:
@@ -468,7 +467,7 @@ def system_for(chat_id, mode="userbot", with_contract=False):
     parts = [base]
     if EXTRA_SYSTEM:
         parts.append(EXTRA_SYSTEM)
-    if with_contract and mode == "coder":
+    if with_contract and mode == "autonomous":
         contract = load_contract()
         if contract:
             parts.append(contract)
@@ -507,7 +506,7 @@ def settings_report(chat_id):
 def system_prompt_report(chat_id, mode="userbot", limit=3000, with_contract=False):
     text = system_for(chat_id, mode=mode, with_contract=with_contract)
     mode_label = (
-        l10n.t("prompt_mode_" + mode) if mode in ("bot", "coder", "userbot") else mode
+        l10n.t("prompt_mode_" + mode) if mode in ("bot", "autonomous", "userbot") else mode
     )
     lines = [
         f"{l10n.t('mode_label')}: {mode_label}",
@@ -762,7 +761,6 @@ async def stream_with_tools(
             note = l10n.t("round_limit_note", limit=TOOL_MAX_ROUNDS)
             return f"{answer}\n\n{note}" if answer.strip() else note
         rounds += 1
-        working = core.trim_tool_history(working, TOOL_CONTEXT_MESSAGES)
         tool_calls: dict[int, dict[str, str]] = {}
         content_parts = []
 

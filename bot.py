@@ -57,7 +57,7 @@ HTTP_TIMEOUT = max(60, userbot._env_int("BOT_HTTP_TIMEOUT", 300))
 PROXY_SCHEMES = {"socks5": "socks5", "socks4": "socks4", "http": "http"}
 
 model_overrides: dict[int, str] = {}
-coder_chats: set[int] = set()
+autonomous_chats: set[int] = set()
 reasoning_hidden: set[int] = set()
 tools_hidden: set[int] = set()
 reasoning_on: set[int] = set()
@@ -559,12 +559,12 @@ def save_history():
 HISTORY_SAVER = core.AsyncSaver(save_history, delay=0.5, logger=logger)
 
 
-def is_coder(chat_id):
-    return chat_id in coder_chats
+def is_autonomous(chat_id):
+    return chat_id in autonomous_chats
 
 
-def coder_active_for(sender_id, chat_id):
-    return chat_id > 0 and chat_id in coder_chats and sender_id in userbot.OWNER_IDS
+def autonomous_active_for(sender_id, chat_id):
+    return chat_id > 0 and chat_id in autonomous_chats and sender_id in userbot.OWNER_IDS
 
 
 async def _toggle(chat_id, target) -> None:
@@ -660,50 +660,50 @@ async def _handler_impl(event: Any):
         await _send_lang_menu(event)
         return
 
-    if command and command[0] in ("coder", "coder_status"):
+    if command and command[0] in ("autonomous", "autonomous_status"):
         if not is_private:
-            await safe_reply(event, l10n.t("coder_dm_only"))
+            await safe_reply(event, l10n.t("autonomous_dm_only"))
             return
         if sender_id not in userbot.OWNER_IDS:
-            await safe_reply(event, l10n.t("coder_owner_only"))
+            await safe_reply(event, l10n.t("autonomous_owner_only"))
             return
-        if command[0] == "coder_status":
+        if command[0] == "autonomous_status":
             state_label = (
-                l10n.t("state_on") if is_coder(chat_id) else l10n.t("state_off")
+                l10n.t("state_on") if is_autonomous(chat_id) else l10n.t("state_off")
             )
-            await safe_reply(event, l10n.t("coder_mode_status", state=state_label))
+            await safe_reply(event, l10n.t("autonomous_mode_status", state=state_label))
             return
         async with ctx_lock:
             if command[1]:
-                coder_chats.add(chat_id)
+                autonomous_chats.add(chat_id)
             else:
-                coder_chats.discard(chat_id)
+                autonomous_chats.discard(chat_id)
         save_state()
         await userbot.refresh_contract()
         if command[1]:
-            names = ", ".join(t["function"]["name"] for t in tools_module.CODER_TOOLS)
+            names = ", ".join(t["function"]["name"] for t in tools_module.AUTONOMOUS_TOOLS)
             await safe_reply(
                 event,
                 l10n.t(
-                    "coder_on_msg",
+                    "autonomous_on_msg",
                     names=names,
-                    root=tools_module.CODER_ROOT,
+                    root=tools_module.AUTONOMOUS_ROOT,
                 ),
             )
             return
         SESSIONS.cancel(chat_id, reason="кодер выключен", logger=logger)
-        await safe_reply(event, l10n.t("coder_off_msg"))
+        await safe_reply(event, l10n.t("autonomous_off_msg"))
         return
 
     if command and command[0] == "prompt":
         if sender_id not in userbot.OWNER_IDS:
             await safe_reply(event, l10n.t("prompt_owner_only"))
             return
-        mode = "coder" if coder_active_for(sender_id, chat_id) else "bot"
+        mode = "autonomous" if autonomous_active_for(sender_id, chat_id) else "bot"
         await safe_reply(
             event,
             userbot.system_prompt_report(
-                chat_id, mode=mode, with_contract=(mode == "coder")
+                chat_id, mode=mode, with_contract=(mode == "autonomous")
             ),
         )
         return
@@ -725,8 +725,8 @@ async def _handler_impl(event: Any):
         if sender_id not in userbot.OWNER_IDS:
             await safe_reply(event, l10n.t("compact_owner_only"))
             return
-        if not coder_active_for(sender_id, chat_id):
-            await safe_reply(event, l10n.t("compact_coder_only"))
+        if not autonomous_active_for(sender_id, chat_id):
+            await safe_reply(event, l10n.t("compact_autonomous_only"))
             return
         climit = core.history_limit(
             chat_id,
@@ -802,12 +802,12 @@ async def _handler_impl(event: Any):
                 save_state()
             if save_h:
                 save_history()
-                if is_coder(chat_id):
+                if is_autonomous(chat_id):
                     await userbot.refresh_contract()
             await safe_reply(event, text_out)
             return
 
-    coder_active = coder_active_for(sender_id, chat_id)
+    autonomous_active = autonomous_active_for(sender_id, chat_id)
 
     await core.append_message_context(
         STORE,
@@ -823,13 +823,13 @@ async def _handler_impl(event: Any):
         userbot.DM_HISTORY_LIMIT,
         userbot.GROUP_HISTORY_LIMIT,
         HISTORY_SAVER.mark_dirty,
-        unbounded=coder_active,
-        with_label=not coder_active,
+        unbounded=autonomous_active,
+        with_label=not autonomous_active,
     )
 
     if not (
         triggered
-        or coder_active
+        or autonomous_active
         or mentioned
         or reply_to_bot
         or (is_private and not is_self)
@@ -858,11 +858,11 @@ async def _handler_impl(event: Any):
         prompt = prompt[:limit]
 
     model = model_overrides.get(chat_id, userbot.DANYAPI_MODEL)
-    mode = "coder" if coder_active else "bot"
+    mode = "autonomous" if autonomous_active else "bot"
     is_owner = sender_id in userbot.OWNER_IDS
 
     def system_fn(_cid):
-        return userbot.system_for(_cid, mode=mode, with_contract=(mode == "coder"))
+        return userbot.system_for(_cid, mode=mode, with_contract=(mode == "autonomous"))
 
     if is_private:
         messages = await core.prepare_messages(
@@ -872,17 +872,17 @@ async def _handler_impl(event: Any):
             userbot.GROUP_HISTORY_LIMIT,
             system_fn,
             is_private=True,
-            unbounded=coder_active,
+            unbounded=autonomous_active,
         )
     else:
-        glabel = None if coder_active else await userbot.get_sender_label(event)
+        glabel = None if autonomous_active else await userbot.get_sender_label(event)
         user_content = f"{glabel}: {prompt}" if glabel else prompt
         glimit = core.history_limit(
             chat_id,
             False,
             userbot.DM_HISTORY_LIMIT,
             userbot.GROUP_HISTORY_LIMIT,
-            unbounded=coder_active,
+            unbounded=autonomous_active,
         )
         async with ctx_lock:
             ghist = core.history_for(chat_history, chat_id, glimit)
@@ -895,7 +895,7 @@ async def _handler_impl(event: Any):
             userbot.GROUP_HISTORY_LIMIT,
             system_fn,
             is_private=False,
-            unbounded=coder_active,
+            unbounded=autonomous_active,
         )
 
     if is_self:
@@ -906,15 +906,15 @@ async def _handler_impl(event: Any):
         self_edit_id = None
 
     delivery: dict[str, bool] = {}
-    if coder_active:
-        tool_menu = tools_module.CODER_TOOLS
+    if autonomous_active:
+        tool_menu = tools_module.AUTONOMOUS_TOOLS
     elif is_owner:
         tool_menu = tools_module.BOT_TOOLS
     else:
         tool_menu = tools_module.PUBLIC_TOOLS
     limit_ctx = (
         None
-        if coder_active
+        if autonomous_active
         else (userbot.DM_HISTORY_LIMIT if is_private else userbot.GROUP_HISTORY_LIMIT)
     )
     progress: dict[str, str] = {"reason": ""}
@@ -927,7 +927,7 @@ async def _handler_impl(event: Any):
 
     async def generate():
         record = TASKS.begin(
-            chat_id, prompt, model=model, coder=coder_active, owner=is_owner
+            chat_id, prompt, model=model, autonomous=autonomous_active, owner=is_owner
         )
         task_token[0] = record.get("token")
         try:
@@ -1045,8 +1045,8 @@ def _settings_rows(chat_id, is_private=None) -> InlineKeyboardMarkup:
         rows.append(
             [
                 InlineKeyboardButton(
-                    text=l10n.t("btn_coder", state=_on_off_label(chat_id, coder_chats)),
-                    callback_data="settings:coder",
+                    text=l10n.t("btn_autonomous", state=_on_off_label(chat_id, autonomous_chats)),
+                    callback_data="settings:autonomous",
                 )
             ]
         )
@@ -1231,13 +1231,13 @@ async def _callback_handler_impl(event: Any):
     elif action == "tools":
         await _toggle(chat_id, tools_hidden)
         save_state()
-    elif action == "coder":
+    elif action == "autonomous":
         if not event.is_private:
-            await _answer(event, l10n.t("coder_dm_only"), alert=True)
+            await _answer(event, l10n.t("autonomous_dm_only"), alert=True)
             return
-        await _toggle(chat_id, coder_chats)
+        await _toggle(chat_id, autonomous_chats)
         save_state()
-        if chat_id not in coder_chats:
+        if chat_id not in autonomous_chats:
             SESSIONS.cancel(chat_id, reason="кодер выключен", logger=logger)
         await userbot.refresh_contract()
     elif action == "clear":
@@ -1250,7 +1250,7 @@ async def _callback_handler_impl(event: Any):
         async with ctx_lock:
             core.history_for(chat_history, chat_id, limit).clear()
         save_history()
-        if chat_id in coder_chats:
+        if chat_id in autonomous_chats:
             await userbot.refresh_contract()
     elif action == "pick" and arg:
         picked = _resolve_picked_model(arg)
@@ -1284,11 +1284,11 @@ async def _callback_handler_impl(event: Any):
         await _edit_settings(event, chat_id)
         return
     elif action == "prompt":
-        mode = "coder" if coder_active_for(event.sender_id, chat_id) else "bot"
+        mode = "autonomous" if autonomous_active_for(event.sender_id, chat_id) else "bot"
         await safe_reply(
             event,
             userbot.system_prompt_report(
-                chat_id, mode=mode, with_contract=(mode == "coder")
+                chat_id, mode=mode, with_contract=(mode == "autonomous")
             ),
         )
     else:

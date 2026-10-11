@@ -444,7 +444,7 @@ BOT_COMMANDS = {
     "model": ("model",),
     "models": ("models",),
     "settings": ("settings",),
-    "coder": ("coder", "agent"),
+    "autonomous": ("autonomous", "agent"),
     "reasoning": ("reasoning",),
     "tools": ("tools",),
     "prompt": ("prompt",),
@@ -476,7 +476,7 @@ def handle_bot_commands(
     cmd = _BOT_CMD_LOOKUP.get(head.lower())
     if cmd is None:
         return None
-    if cmd in ("coder", "reasoning", "tools"):
+    if cmd in ("autonomous", "reasoning", "tools"):
         return _bool_command(cmd, arg)
     if cmd == "model":
         return ("model", arg or None)
@@ -538,7 +538,7 @@ def parse_state_data(data):
         raise TypeError("state must be an object")
     state = {
         "model_overrides": _int_map(data.get("model_overrides", {})),
-        "coder_chats": _int_set(data.get("coder_chats", [])),
+        "autonomous_chats": _int_set(data.get("autonomous_chats", [])),
         "reasoning_hidden": _int_set(data.get("reasoning_hidden", [])),
         "tools_hidden": _int_set(data.get("tools_hidden", [])),
         "reasoning_on": _int_set(data.get("reasoning_on", [])),
@@ -623,7 +623,7 @@ def _write_text_atomic(path, text) -> bool:
 def _state_payload(state) -> str:
     data = {
         "model_overrides": {str(k): v for k, v in state["model_overrides"].items()},
-        "coder_chats": sorted(state.get("coder_chats", [])),
+        "autonomous_chats": sorted(state.get("autonomous_chats", [])),
         "reasoning_hidden": sorted(state.get("reasoning_hidden", [])),
         "tools_hidden": sorted(state.get("tools_hidden", [])),
         "reasoning_on": sorted(state.get("reasoning_on", [])),
@@ -697,7 +697,7 @@ def save_history_to(scope, history) -> bool:
 
 _MODE_KEYS = (
     "model_overrides",
-    "coder_chats",
+    "autonomous_chats",
     "reasoning_hidden",
     "tools_hidden",
     "reasoning_on",
@@ -835,7 +835,7 @@ def load_state_into(store, scope, logger=None, journal=None):
             logger.warning("Не удалось прочитать состояние %s, сброшено", scope)
         return
     store.model_overrides = state["model_overrides"]
-    store.coder_chats = state["coder_chats"]
+    store.autonomous_chats = state["autonomous_chats"]
     store.reasoning_hidden = state["reasoning_hidden"]
     store.tools_hidden = state["tools_hidden"]
     store.reasoning_on = state["reasoning_on"]
@@ -847,7 +847,7 @@ def load_state_into(store, scope, logger=None, journal=None):
 def save_state_from(store, scope, logger, journal=None) -> bool:
     payload = {
         "model_overrides": store.model_overrides,
-        "coder_chats": store.coder_chats,
+        "autonomous_chats": store.autonomous_chats,
         "reasoning_hidden": store.reasoning_hidden,
         "tools_hidden": store.tools_hidden,
         "reasoning_on": store.reasoning_on,
@@ -1238,18 +1238,6 @@ async def prepare_messages(
         return [{"role": "system", "content": system_fn(chat_id)}, *list(hist)]
 
 
-def trim_tool_history(messages, max_messages, head_size=1):
-    if max_messages < 2 or len(messages) <= max_messages:
-        return messages
-    head = messages[:head_size]
-    start = max(head_size, len(messages) - (max_messages - head_size))
-    while start < len(messages) and messages[start].get("role") == "tool":
-        start += 1
-    if start >= len(messages):
-        return messages
-    return [*head, *messages[start:]]
-
-
 def is_own_cancellation() -> bool:
     task = asyncio.current_task()
     return task is not None and task.cancelling() > 0
@@ -1372,7 +1360,7 @@ class TaskJournal:
         if self._save is not None:
             self._save()
 
-    def begin(self, chat_id, prompt, model="", coder=False, owner=False):
+    def begin(self, chat_id, prompt, model="", autonomous=False, owner=False):
         with self._lock:
             self._seq += 1
             token = self._seq
@@ -1380,7 +1368,7 @@ class TaskJournal:
             "token": token,
             "prompt": str(prompt or "")[:TASK_PROMPT_CHARS],
             "model": str(model or "")[:80],
-            "coder": bool(coder),
+            "autonomous": bool(autonomous),
             "owner": bool(owner),
             "status": TASK_RUNNING,
             "reason": "",
@@ -1524,7 +1512,7 @@ def _clean_task_record(record) -> dict[str, Any] | None:
         "token": _safe_int(record.get("token")),
         "prompt": str(record.get("prompt", ""))[:TASK_PROMPT_CHARS],
         "model": str(record.get("model", ""))[:80],
-        "coder": bool(record.get("coder", False)),
+        "autonomous": bool(record.get("autonomous", False)),
         "owner": bool(record.get("owner", False)),
         "status": status,
         "reason": str(record.get("reason", ""))[:TASK_REASON_CHARS],
@@ -1541,7 +1529,7 @@ def _task_report(record) -> str:
     updated = _fmt_time(record["updated"])
     flags = "".join(
         (
-            f" - {l10n.t('coder_label')}" if record.get("coder") else "",
+            f" - {l10n.t('autonomous_label')}" if record.get("autonomous") else "",
             (
                 f" - {l10n.t('prompt_owner_only').rstrip('.')}"
                 if record.get("owner")

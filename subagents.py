@@ -20,7 +20,6 @@ SUBAGENT_SYSTEM = (
 
 MAX_TASKS = 16
 MAX_TOOL_RESULT = 6000
-MAX_CONTEXT_MESSAGES = 40
 REQUEST_TIMEOUT = 120.0
 MAX_NAME_CHARS = 40
 MAX_ROUNDS = 500
@@ -243,11 +242,6 @@ async def run_subagent(
     while rounds_limit is None or round_index < rounds_limit:
         round_index += 1
         result["rounds"] = round_index
-        if round_index > 1:
-            messages = core.trim_tool_history(
-                messages, MAX_CONTEXT_MESSAGES, head_size=2
-            )
-
         async def _call(history):
             return await asyncio.wait_for(
                 ai.chat.completions.create(
