@@ -1100,6 +1100,42 @@ async def inline_answer(prompt: str, model: str) -> str:
     return (raw_content or "").strip()
 
 
+async def compact_history(history, model, chat_id=0):
+    lines = []
+    for item in history:
+        role = item.get("role", "user")
+        content = item.get("content", "")
+        if isinstance(content, list):
+            content = " ".join(str(x) for x in content)
+        lines.append(f"{role}: {content}")
+    dialog = "\n".join(lines)
+    messages = [
+        {"role": "system", "content": l10n.t("compact_system")},
+        {"role": "user", "content": dialog},
+    ]
+
+    async def _call():
+        kwargs: dict[str, Any] = {
+            "model": model,
+            "messages": cast(Any, messages),
+            "temperature": 0.3,
+            "max_tokens": MAX_TOKENS,
+            "stream": False,
+        }
+        if PROMPT_CACHE_ENABLED:
+            kwargs["prompt_cache_key"] = l10n.cache_key(messages, model)
+        return await asyncio.wait_for(
+            ai.chat.completions.create(**kwargs), timeout=REQUEST_TIMEOUT
+        )
+
+    resp = await core.call_with_retry(_call)
+    message = resp.choices[0].message
+    raw_content = getattr(message, "content", None)
+    if isinstance(raw_content, list):
+        return "".join(str(x) for x in raw_content).strip()
+    return (raw_content or "").strip()
+
+
 async def refresh_models():
     global MODELS
 

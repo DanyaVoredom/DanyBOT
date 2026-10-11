@@ -449,6 +449,7 @@ BOT_COMMANDS = {
     "tools": ("tools",),
     "prompt": ("prompt",),
     "lang": ("lang", "language"),
+    "compact": ("compact",),
 }
 
 _BOT_CMD_LOOKUP = {
@@ -1079,7 +1080,9 @@ def check_cooldown(
     return False
 
 
-def history_limit(chat_id, is_private, dm_limit, group_limit) -> int:
+def history_limit(chat_id, is_private, dm_limit, group_limit, unbounded=False):
+    if unbounded:
+        return None
     private = chat_id > 0 if is_private is None else bool(is_private)
     return dm_limit if private else group_limit
 
@@ -1191,6 +1194,8 @@ async def append_message_context(
     dm_limit,
     group_limit,
     save_history_fn,
+    unbounded=False,
+    with_label=True,
 ):
     if not is_private or text.strip() == "…":
         return
@@ -1205,9 +1210,14 @@ async def append_message_context(
             content = strip_role_fn(stripped)
         else:
             role = "user"
-            label = await sender_label_fn()
-            content = f"{label}: {stripped}" if label else stripped
-        limit = history_limit(chat_id, is_private, dm_limit, group_limit)
+            if with_label:
+                label = await sender_label_fn()
+                content = f"{label}: {stripped}" if label else stripped
+            else:
+                content = stripped
+        limit = history_limit(
+            chat_id, is_private, dm_limit, group_limit, unbounded=unbounded
+        )
         async with store.ctx_lock:
             hist = history_for(store.chat_history, chat_id, limit)
             hist.append({"role": role, "content": content})
@@ -1218,9 +1228,11 @@ async def append_message_context(
 
 
 async def prepare_messages(
-    store, chat_id, dm_limit, group_limit, system_fn, is_private=None
+    store, chat_id, dm_limit, group_limit, system_fn, is_private=None, unbounded=False
 ):
-    limit = history_limit(chat_id, is_private, dm_limit, group_limit)
+    limit = history_limit(
+        chat_id, is_private, dm_limit, group_limit, unbounded=unbounded
+    )
     async with store.ctx_lock:
         hist = history_for(store.chat_history, chat_id, limit)
         return [{"role": "system", "content": system_fn(chat_id)}, *list(hist)]

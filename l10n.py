@@ -174,6 +174,20 @@ _T = {
     "unknown_action": "Unknown action.",
     "done": "Done.",
     "context_cleared": "Context cleared.",
+    "compact_owner_only": "Compaction is available only to the owner in agent mode.",
+    "compact_coder_only": "Compaction is available only in agent mode.",
+    "compact_empty": "Nothing to compact.",
+    "compact_running": "Compacting history...",
+    "compact_done": "History compacted: {count} messages -> 1 summary.",
+    "compact_failed": "Compaction failed: {error}",
+    "summary_prefix": "summary of the current session - ",
+    "compact_system": (
+        "Ты - компрессор истории диалога. Сожми приведённый диалог в одно "
+        "плотное резюме на том же языке, что и диалог. Сохрани все факты, "
+        "решения, пути к файлам, команды, идентификаторы, договорённости и "
+        "текущее состояние задачи. Убери воду и повторы. Верни только текст "
+        "резюме, без пояснений и заголовков."
+    ),
     "model_set": "Model set: {model}",
     "current_model": "Current model: {model}",
     "available_models": "Available models:",
@@ -329,6 +343,20 @@ _RU = {
     "unknown_action": "Неизвестное действие.",
     "done": "Готово.",
     "context_cleared": "Контекст очищен.",
+    "compact_owner_only": "Сжатие доступно только владельцу в режиме агента.",
+    "compact_coder_only": "Сжатие доступно только в режиме агента.",
+    "compact_empty": "Нечего сжимать.",
+    "compact_running": "Сжимаю историю...",
+    "compact_done": "История сжата: {count} сообщений -> одно резюме.",
+    "compact_failed": "Не удалось сжать: {error}",
+    "summary_prefix": "summary текущей сессии - ",
+    "compact_system": (
+        "Ты - компрессор истории диалога. Сожми приведённый диалог в одно "
+        "плотное резюме на том же языке, что и диалог. Сохрани все факты, "
+        "решения, пути к файлам, команды, идентификаторы, договорённости и "
+        "текущее состояние задачи. Убери воду и повторы. Верни только текст "
+        "резюме, без пояснений и заголовков."
+    ),
     "model_set": "Модель установлена: {model}",
     "current_model": "Текущая модель: {model}",
     "available_models": "Доступные модели:",

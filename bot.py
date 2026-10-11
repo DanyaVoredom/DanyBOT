@@ -721,6 +721,53 @@ async def _handler_impl(event: Any):
             logger.exception("Бот: не удалось отправить меню настроек")
         return
 
+    if command and command[0] == "compact":
+        if sender_id not in userbot.OWNER_IDS:
+            await safe_reply(event, l10n.t("compact_owner_only"))
+            return
+        if not coder_active_for(sender_id, chat_id):
+            await safe_reply(event, l10n.t("compact_coder_only"))
+            return
+        climit = core.history_limit(
+            chat_id,
+            is_private,
+            userbot.DM_HISTORY_LIMIT,
+            userbot.GROUP_HISTORY_LIMIT,
+            unbounded=True,
+        )
+        async with ctx_lock:
+            chist = core.history_for(chat_history, chat_id, climit)
+            snapshot = list(chist)
+        if not snapshot:
+            await safe_reply(event, l10n.t("compact_empty"))
+            return
+        await safe_reply(event, l10n.t("compact_running"))
+        try:
+            summary = await userbot.compact_history(
+                snapshot, model_overrides.get(chat_id, userbot.DANYAPI_MODEL), chat_id
+            )
+        except (
+            userbot.OpenAIError,
+            OSError,
+            ValueError,
+            TypeError,
+            AttributeError,
+            asyncio.TimeoutError,
+        ) as exc:
+            await safe_reply(event, l10n.t("compact_failed", error=type(exc).__name__))
+            return
+        if not summary:
+            await safe_reply(event, l10n.t("compact_empty"))
+            return
+        user_content = l10n.t("summary_prefix") + summary
+        async with ctx_lock:
+            chist = core.history_for(chat_history, chat_id, climit)
+            chist.clear()
+            chist.append({"role": "user", "content": user_content})
+        HISTORY_SAVER.mark_dirty()
+        await safe_reply(event, l10n.t("compact_done", count=len(snapshot)))
+        return
+
     if command and command[0] in core.VISIBILITY_COMMANDS:
         if sender_id not in userbot.OWNER_IDS:
             await safe_reply(event, l10n.t("toggle_owner_only"))
@@ -760,6 +807,8 @@ async def _handler_impl(event: Any):
             await safe_reply(event, text_out)
             return
 
+    coder_active = coder_active_for(sender_id, chat_id)
+
     await core.append_message_context(
         STORE,
         chat_id,
@@ -774,9 +823,9 @@ async def _handler_impl(event: Any):
         userbot.DM_HISTORY_LIMIT,
         userbot.GROUP_HISTORY_LIMIT,
         HISTORY_SAVER.mark_dirty,
+        unbounded=coder_active,
+        with_label=not coder_active,
     )
-
-    coder_active = coder_active_for(sender_id, chat_id)
 
     if not (
         triggered
@@ -823,17 +872,21 @@ async def _handler_impl(event: Any):
             userbot.GROUP_HISTORY_LIMIT,
             system_fn,
             is_private=True,
+            unbounded=coder_active,
         )
     else:
-        label = await userbot.get_sender_label(event)
-        user_content = f"{label}: {prompt}" if label else prompt
-        await core.append_group_history(
+        glabel = None if coder_active else await userbot.get_sender_label(event)
+        user_content = f"{glabel}: {prompt}" if glabel else prompt
+        glimit = core.history_limit(
             chat_id,
-            user_content,
-            chat_history,
+            False,
+            userbot.DM_HISTORY_LIMIT,
             userbot.GROUP_HISTORY_LIMIT,
-            ctx_lock,
+            unbounded=coder_active,
         )
+        async with ctx_lock:
+            ghist = core.history_for(chat_history, chat_id, glimit)
+            ghist.append({"role": "user", "content": user_content})
         HISTORY_SAVER.mark_dirty()
         messages = await core.prepare_messages(
             STORE,
@@ -842,6 +895,7 @@ async def _handler_impl(event: Any):
             userbot.GROUP_HISTORY_LIMIT,
             system_fn,
             is_private=False,
+            unbounded=coder_active,
         )
 
     if is_self:
@@ -858,7 +912,11 @@ async def _handler_impl(event: Any):
         tool_menu = tools_module.BOT_TOOLS
     else:
         tool_menu = tools_module.PUBLIC_TOOLS
-    limit_ctx = userbot.DM_HISTORY_LIMIT if is_private else userbot.GROUP_HISTORY_LIMIT
+    limit_ctx = (
+        None
+        if coder_active
+        else (userbot.DM_HISTORY_LIMIT if is_private else userbot.GROUP_HISTORY_LIMIT)
+    )
     progress: dict[str, str] = {"reason": ""}
     task_token: list[Any] = [None]
 
@@ -923,9 +981,8 @@ async def _handler_impl(event: Any):
         )
         if answer.strip():
             async with ctx_lock:
-                chat_history.setdefault(chat_id, deque(maxlen=limit_ctx)).append(
-                    {"role": "assistant", "content": answer}
-                )
+                ahist = core.history_for(chat_history, chat_id, limit_ctx)
+                ahist.append({"role": "assistant", "content": answer})
             HISTORY_SAVER.mark_dirty()
         return answer
 
