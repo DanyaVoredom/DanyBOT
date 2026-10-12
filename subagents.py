@@ -269,16 +269,7 @@ async def run_subagent(
                 functools.partial(_call, messages), on_retry=_on_retry
             )
             message = raw.choices[0].message
-        except (
-            OSError,
-            ValueError,
-            TypeError,
-            AttributeError,
-            IndexError,
-            KeyError,
-            OpenAIError,
-            asyncio.TimeoutError,
-        ) as exc:
+        except (TimeoutError, OSError, ValueError, TypeError, AttributeError, IndexError, KeyError, OpenAIError) as exc:
             logger.warning("Субагент %s: ошибка: %s", subagent_name, exc)
             result["result"] = l10n.t("subagent_error", error=exc)
             return result

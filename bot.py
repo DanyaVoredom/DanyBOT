@@ -509,7 +509,7 @@ def _mention_re():
     global _MENTION_RX, _MENTION_USER
     if not bot_username:
         return None
-    if _MENTION_USER != bot_username:
+    if bot_username != _MENTION_USER:
         _MENTION_USER = bot_username
         _MENTION_RX = re.compile(r"@" + re.escape(bot_username) + r"\b", re.IGNORECASE)
     return _MENTION_RX
@@ -746,14 +746,7 @@ async def _handler_impl(event: Any):
             summary = await userbot.compact_history(
                 snapshot, model_overrides.get(chat_id, userbot.DANYAPI_MODEL), chat_id
             )
-        except (
-            userbot.OpenAIError,
-            OSError,
-            ValueError,
-            TypeError,
-            AttributeError,
-            asyncio.TimeoutError,
-        ) as exc:
+        except (TimeoutError, userbot.OpenAIError, OSError, ValueError, TypeError, AttributeError) as exc:
             await safe_reply(event, l10n.t("compact_failed", error=type(exc).__name__))
             return
         if not summary:

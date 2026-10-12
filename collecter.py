@@ -1,3 +1,4 @@
+import contextlib
 import fnmatch
 import os
 import pathlib
@@ -233,9 +234,7 @@ def should_include(path: pathlib.Path) -> bool:
         return False
     if path.suffix.lower() in EXCLUDE_EXTS:
         return False
-    if any(fnmatch.fnmatch(path.name, pattern) for pattern in EXCLUDE_NAME_GLOBS):
-        return False
-    return True
+    return not any(fnmatch.fnmatch(path.name, pattern) for pattern in EXCLUDE_NAME_GLOBS)
 
 
 def collect_files(root: pathlib.Path):
@@ -257,7 +256,7 @@ def collect_files(root: pathlib.Path):
 def read_file_content(fp: pathlib.Path) -> str:
     try:
         return fp.read_text(encoding="utf-8", errors="replace")
-    except Exception as e:
+    except OSError as e:
         return f"ERROR: {e}"
 
 
@@ -302,10 +301,8 @@ def main():
         if tmp_fd is not None:
             os.close(tmp_fd)
         if tmp_name is not None:
-            try:
+            with contextlib.suppress(OSError):
                 os.unlink(tmp_name)
-            except OSError:
-                pass
     print(f"Collected {len(files)} files ({total_size} bytes) -> {out_path}")
     return 0
 

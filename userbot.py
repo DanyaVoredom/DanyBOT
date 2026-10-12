@@ -334,8 +334,8 @@ def _parse_git_credentials():
         line = raw.strip()
         if not line or "://" not in line or "@" not in line:
             continue
-        scheme, rest = line.split("://", 1)
-        userinfo, host = rest.rsplit("@", 1)
+        _, rest = line.split("://", 1)
+        userinfo, _host = rest.rsplit("@", 1)
         if ":" not in userinfo:
             continue
         user, password = userinfo.split(":", 1)
@@ -348,7 +348,7 @@ def _contract_auth_headers():
         return {"Authorization": f"Bearer {CONTRACT_TOKEN}"}
     user, password = _parse_git_credentials()
     if user and password:
-        raw = f"{user}:{password}".encode("utf-8")
+        raw = f"{user}:{password}".encode()
         return {"Authorization": "Basic " + base64.b64encode(raw).decode("ascii")}
     return {}
 
@@ -624,7 +624,7 @@ async def verify_tool_call(
 
     try:
         resp = await core.call_with_retry(_call, on_retry=_on_retry)
-    except (OpenAIError, OSError, ValueError, TypeError, asyncio.TimeoutError) as exc:
+    except (TimeoutError, OpenAIError, OSError, ValueError, TypeError) as exc:
         logger.warning("Верификация %s недоступна: %r", name, exc)
         return False
     try:
@@ -686,7 +686,7 @@ async def sanitize_tool_output(
 
     try:
         resp = await core.call_with_retry(_call)
-    except (OpenAIError, OSError, ValueError, TypeError, asyncio.TimeoutError) as exc:
+    except (TimeoutError, OpenAIError, OSError, ValueError, TypeError) as exc:
         logger.warning("Санитайзер недоступен: %r", exc)
         return l10n.t("sanitizer_error")
     try:
@@ -1151,14 +1151,7 @@ async def refresh_models():
         if ids:
             MODELS = ids
             logger.info("Загружено %d моделей из DanyAPI", len(ids))
-    except (
-        OpenAIError,
-        OSError,
-        ValueError,
-        TypeError,
-        AttributeError,
-        asyncio.TimeoutError,
-    ) as exc:
+    except (TimeoutError, OpenAIError, OSError, ValueError, TypeError, AttributeError) as exc:
         logger.warning("Не удалось загрузить модели из DanyAPI: %s", exc)
 
 

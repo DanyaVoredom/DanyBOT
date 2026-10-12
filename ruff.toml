@@ -1,0 +1,16 @@
+target-version = "py311"
+line-length = 100
+exclude = ["vulture_whitelist.py"]
+
+[lint]
+select = ["E", "F", "W", "B", "UP", "SIM", "BLE"]
+ignore = ["E501"]
+
+[lint.per-file-ignores]
+"tests.py" = ["BLE001", "SIM", "E402"]
+"tools.py" = ["BLE001"]
+"subagents.py" = ["BLE001"]
+"core.py" = ["BLE001"]
+"bot.py" = ["BLE001"]
+"userbot.py" = ["BLE001"]
+"collecter.py" = ["BLE001"]

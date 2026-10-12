@@ -1571,7 +1571,7 @@ WEEKDAYS = (
 
 
 async def _tool_get_time(arguments, chat_id, client, stats, unrestricted=False):
-    utc = datetime.datetime.now(datetime.timezone.utc)
+    utc = datetime.datetime.now(datetime.UTC)
     return json.dumps(
         {
             "utc": utc.isoformat(),

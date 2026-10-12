@@ -22,7 +22,7 @@ import unittest
 import warnings
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime, timezone
+from datetime import datetime, UTC
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, ClassVar, cast
@@ -1652,7 +1652,7 @@ class RetryHelperTest(BotTestCase):
             self.assertFalse(core.is_transient_ai_error(exc), name)
 
     def test_timeout_and_oserror_are_transient(self):
-        self.assertTrue(core.is_transient_ai_error(asyncio.TimeoutError()))
+        self.assertTrue(core.is_transient_ai_error(TimeoutError()))
         self.assertTrue(core.is_transient_ai_error(OSError("reset")))
 
     def test_status_code_transient(self):
@@ -8547,7 +8547,7 @@ def _aiogram_message(
 ):
     return Message(
         message_id=11,
-        date=datetime(2024, 1, 1, tzinfo=timezone.utc),
+        date=datetime(2024, 1, 1, tzinfo=UTC),
         chat=Chat(id=chat_id, type=chat_type),
         from_user=User(id=user_id, is_bot=False, first_name="A"),
         text=text,
