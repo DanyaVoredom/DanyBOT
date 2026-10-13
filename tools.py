@@ -456,71 +456,6 @@ TOOLS: list[dict[str, Any]] = [
     {
         "type": "function",
         "function": {
-            "name": "memory_remember",
-            "description": (
-                "Сохранить факт в долговременную память: ключ, значение, теги"
-            ),
-            "parameters": {
-                "type": "object",
-                "properties": {
-                    "key": {"type": "string"},
-                    "value": {"type": "string"},
-                    "tags": {
-                        "type": "array",
-                        "items": {"type": "string"},
-                    },
-                },
-                "required": ["key", "value"],
-            },
-        },
-    },
-    {
-        "type": "function",
-        "function": {
-            "name": "memory_recall",
-            "description": (
-                "Прочитать из памяти: по ключу, по подстроке (query) или последние"
-            ),
-            "parameters": {
-                "type": "object",
-                "properties": {
-                    "key": {"type": "string"},
-                    "query": {"type": "string"},
-                    "limit": {"type": "integer", "minimum": 1, "maximum": 200},
-                },
-            },
-        },
-    },
-    {
-        "type": "function",
-        "function": {
-            "name": "memory_forget",
-            "description": "Удалить запись из памяти по ключу или id",
-            "parameters": {
-                "type": "object",
-                "properties": {
-                    "key": {"type": "string"},
-                    "id": {"type": "integer"},
-                },
-            },
-        },
-    },
-    {
-        "type": "function",
-        "function": {
-            "name": "memory_list",
-            "description": "Список последних записей памяти и статистика",
-            "parameters": {
-                "type": "object",
-                "properties": {
-                    "limit": {"type": "integer", "minimum": 1, "maximum": 200},
-                },
-            },
-        },
-    },
-    {
-        "type": "function",
-        "function": {
             "name": "run_subagent",
             "description": (
                 "Запустить одного или нескольких универсальных субагентов. "
@@ -571,18 +506,6 @@ TOOLS: list[dict[str, Any]] = [
     },
 ]
 
-MEMORY_TOOL_NAMES = (
-    "memory_remember",
-    "memory_recall",
-    "memory_forget",
-    "memory_list",
-)
-
-MEMORY_TOOLS: list[dict[str, Any]] = [
-    item for item in TOOLS if item["function"]["name"] in MEMORY_TOOL_NAMES
-]
-
-TOOLS = [item for item in TOOLS if item["function"]["name"] not in MEMORY_TOOL_NAMES]
 
 RUN_SUBAGENT_TOOL_NAMES = ("run_subagent",)
 
@@ -725,14 +648,13 @@ FILE_TOOLS: list[dict[str, Any]] = [
 
 AUTONOMOUS_TOOL_NAMES = (
     *FILE_TOOL_NAMES,
-    *MEMORY_TOOL_NAMES,
     "run_shell",
     "run_subagent",
 )
 
 AUTONOMOUS_TOOLS: list[dict[str, Any]] = [
     item
-    for item in [*FILE_TOOLS, *TOOLS, *MEMORY_TOOLS, *RUN_SUBAGENT_TOOLS]
+    for item in [*FILE_TOOLS, *TOOLS, *RUN_SUBAGENT_TOOLS]
     if item["function"]["name"] in AUTONOMOUS_TOOL_NAMES
 ]
 
@@ -743,8 +665,6 @@ OWNER_ONLY_TOOLS = frozenset(
         "run_shell",
         "execute_script",
         "run_subagent",
-        "memory_remember",
-        "memory_forget",
         *FILE_TOOL_NAMES,
     }
 )
@@ -1865,46 +1785,6 @@ async def _tool_upload_files(arguments, chat_id, client, stats, unrestricted=Fal
     return f"Отправлено в {target}: {names}"
 
 
-async def _tool_memory_remember(arguments, chat_id, client, stats, unrestricted=False):
-    import memory
-
-    key = _str_arg(arguments, "key")
-    value = str(arguments.get("value", ""))
-    tags = arguments.get("tags")
-    result = await asyncio.to_thread(memory.remember, chat_id, key, value, tags)
-    return memory.dumps(result)
-
-
-async def _tool_memory_recall(arguments, chat_id, client, stats, unrestricted=False):
-    import memory
-
-    key = _str_arg(arguments, "key")
-    query = _str_arg(arguments, "query")
-    limit = _int_arg(arguments, "limit", 10, 1, 200)
-    result = await asyncio.to_thread(
-        memory.recall, chat_id, key=key, query=query, limit=limit
-    )
-    return memory.dumps(result)
-
-
-async def _tool_memory_forget(arguments, chat_id, client, stats, unrestricted=False):
-    import memory
-
-    key = _str_arg(arguments, "key")
-    mem_id = _int_arg(arguments, "id", 0, 0, 10**9)
-    result = await asyncio.to_thread(memory.forget, chat_id, key=key, mem_id=mem_id)
-    return memory.dumps(result)
-
-
-async def _tool_memory_list(arguments, chat_id, client, stats, unrestricted=False):
-    import memory
-
-    limit = _int_arg(arguments, "limit", 50, 1, 200)
-    result = await asyncio.to_thread(memory.list_memories, chat_id, limit=limit)
-    result["stats"] = await asyncio.to_thread(memory.stats, chat_id)
-    return memory.dumps(result)
-
-
 _HANDLERS = {
     "evaluate": _tool_evaluate,
     "get_chat_info": _tool_get_chat_info,
@@ -1916,10 +1796,6 @@ _HANDLERS = {
     "get_time": _tool_get_time,
     "text_stats": _tool_text_stats,
     "get_bot_stats": _tool_get_bot_stats,
-    "memory_remember": _tool_memory_remember,
-    "memory_recall": _tool_memory_recall,
-    "memory_forget": _tool_memory_forget,
-    "memory_list": _tool_memory_list,
     "run_subagent": _tool_run_subagent,
     "read_file": _tool_read_file,
     "write_file": _tool_write_file,

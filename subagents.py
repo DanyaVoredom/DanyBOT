@@ -96,7 +96,6 @@ def _full_tools():
         for item in [
             *tools_module.FILE_TOOLS,
             *tools_module.TOOLS,
-            *tools_module.MEMORY_TOOLS,
         ]
         if item["function"]["name"] not in tools_module.SUBAGENT_EXCLUDED_UNRESTRICTED
     ]

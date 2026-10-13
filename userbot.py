@@ -94,7 +94,6 @@ AUTONOMOUS_SYSTEM_PROMPT = _env_str(
     "Ты - DanyBOT в режиме автономного ИИ-агента и работаешь самостоятельно. "
     "Доступны инструменты read_file, write_file, edit_file, list_dir, "
     "search_files, execute_script, run_shell, upload_files, "
-    "memory_remember, memory_recall, memory_forget, memory_list, "
     "run_subagent. "
     "Правила цикла: задача считается выполненной только когда ты реально всё "
     "сделал и проверил результат инструментами; не заканчивай ход, пока задача "
