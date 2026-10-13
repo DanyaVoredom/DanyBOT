@@ -522,71 +522,12 @@ TOOLS: list[dict[str, Any]] = [
     {
         "type": "function",
         "function": {
-            "name": "save_skill",
-            "description": ("Сохранить или обновить скилл: имя, описание, тело, теги"),
-            "parameters": {
-                "type": "object",
-                "properties": {
-                    "name": {"type": "string"},
-                    "description": {"type": "string"},
-                    "body": {"type": "string"},
-                    "tags": {
-                        "type": "array",
-                        "items": {"type": "string"},
-                    },
-                },
-                "required": ["name", "body"],
-            },
-        },
-    },
-    {
-        "type": "function",
-        "function": {
-            "name": "load_skill",
-            "description": "Загрузить скилл по имени и увеличить счётчик использования",
-            "parameters": {
-                "type": "object",
-                "properties": {"name": {"type": "string"}},
-                "required": ["name"],
-            },
-        },
-    },
-    {
-        "type": "function",
-        "function": {
-            "name": "list_skills",
-            "description": "Список скиллов с фильтром по тегу или подстроке",
-            "parameters": {
-                "type": "object",
-                "properties": {
-                    "tag": {"type": "string"},
-                    "query": {"type": "string"},
-                    "limit": {"type": "integer", "minimum": 1, "maximum": 200},
-                },
-            },
-        },
-    },
-    {
-        "type": "function",
-        "function": {
-            "name": "delete_skill",
-            "description": "Удалить скилл по имени",
-            "parameters": {
-                "type": "object",
-                "properties": {"name": {"type": "string"}},
-                "required": ["name"],
-            },
-        },
-    },
-    {
-        "type": "function",
-        "function": {
             "name": "run_subagent",
             "description": (
                 "Запустить одного или нескольких универсальных субагентов. "
                 "Субагенты работают автономно и параллельно, каждый со своим "
                 "набором инструментов. По умолчанию доступны чтение, поиск, "
-                "время, статистика, веб, память и скиллы. В кодер-режиме "
+                "время, статистика, веб и память. В кодер-режиме "
                 "владельца субагент наследует инструменты сессии, кроме "
                 "run_subagent. Вернуть результаты всех задач."
             ),
@@ -629,56 +570,6 @@ TOOLS: list[dict[str, Any]] = [
             },
         },
     },
-    {
-        "type": "function",
-        "function": {
-            "name": "browser",
-            "description": (
-                "Управлять headless-браузером (playwright chromium). Открыть "
-                "страницу и выполнить действие: text (видимый текст), html "
-                "(исходный код), title, links (ссылки), screenshot (снимок в "
-                "файл), click (по selector), fill (ввод value), eval (JS). "
-                "Возвращает результат действия."
-            ),
-            "parameters": {
-                "type": "object",
-                "properties": {
-                    "url": {"type": "string"},
-                    "action": {
-                        "type": "string",
-                        "enum": [
-                            "text",
-                            "html",
-                            "title",
-                            "links",
-                            "screenshot",
-                            "click",
-                            "fill",
-                            "eval",
-                        ],
-                    },
-                    "selector": {"type": "string"},
-                    "value": {"type": "string"},
-                    "wait_ms": {
-                        "type": "integer",
-                        "minimum": 0,
-                        "maximum": 30000,
-                    },
-                    "timeout": {
-                        "type": "integer",
-                        "minimum": 1,
-                        "maximum": 120,
-                    },
-                    "full_page": {"type": "boolean"},
-                    "save_path": {
-                        "type": "string",
-                        "description": "Путь для screenshot внутри AUTONOMOUS_ROOT",
-                    },
-                },
-                "required": ["url"],
-            },
-        },
-    },
 ]
 
 MEMORY_TOOL_NAMES = (
@@ -686,10 +577,6 @@ MEMORY_TOOL_NAMES = (
     "memory_recall",
     "memory_forget",
     "memory_list",
-    "save_skill",
-    "load_skill",
-    "list_skills",
-    "delete_skill",
 )
 
 MEMORY_TOOLS: list[dict[str, Any]] = [
@@ -832,7 +719,6 @@ AUTONOMOUS_TOOL_NAMES = (
     *MEMORY_TOOL_NAMES,
     "run_shell",
     "run_subagent",
-    "browser",
     "web_search",
     "fetch_url",
     "get_time",
@@ -853,8 +739,6 @@ OWNER_ONLY_TOOLS = frozenset(
         "run_subagent",
         "memory_remember",
         "memory_forget",
-        "save_skill",
-        "delete_skill",
         *FILE_TOOL_NAMES,
     }
 )
@@ -1285,116 +1169,6 @@ def _error_label(exc) -> str:
     if code is not None:
         return f"HTTP {code}"
     return type(exc).__name__
-
-
-MAX_BROWSER_TEXT = 20000
-MAX_BROWSER_LINKS = 100
-
-
-def _browser_guard(url: str) -> str:
-    try:
-        parsed = urllib.parse.urlparse(url)
-    except ValueError as exc:
-        return f"Некорректный URL: {exc}"
-    if parsed.scheme not in ("http", "https"):
-        return f"Схема заблокирована: {parsed.scheme or 'пусто'}"
-    return ""
-
-
-def _run_browser_sync(url, action, selector, value, wait_ms, timeout_ms, full_page, save_path):
-    from playwright.sync_api import sync_playwright
-
-    with sync_playwright() as p:
-        browser = p.chromium.launch(
-            headless=True,
-            args=["--no-sandbox", "--disable-dev-shm-usage", "--disable-gpu"],
-        )
-        try:
-            page = browser.new_page(viewport={"width": 1366, "height": 900})
-            page.goto(url, wait_until="domcontentloaded", timeout=timeout_ms)
-            if wait_ms:
-                page.wait_for_timeout(wait_ms)
-            if action == "title":
-                return page.title()
-            if action == "text":
-                text = page.inner_text("body")
-                return re.sub(r"\n{3,}", "\n\n", text).strip()[:MAX_BROWSER_TEXT]
-            if action == "html":
-                return page.content()[:MAX_BROWSER_TEXT]
-            if action == "links":
-                hrefs = page.eval_on_selector_all(
-                    "a[href]",
-                    "els => els.map(e => e.href).filter(h => h && h.startsWith('http'))",
-                )
-                unique = []
-                seen = set()
-                for h in hrefs:
-                    if h in seen:
-                        continue
-                    seen.add(h)
-                    unique.append(h)
-                return "\n".join(unique[:MAX_BROWSER_LINKS]) or "Ссылок нет."
-            if action == "screenshot":
-                target = Path(save_path) if save_path else None
-                if target is not None:
-                    target.parent.mkdir(parents=True, exist_ok=True)
-                    page.screenshot(path=str(target), full_page=bool(full_page))
-                    return f"Скриншот сохранён: {target}"
-                data = page.screenshot(full_page=bool(full_page))
-                return f"PNG {len(data)} байт (base64): {base64.b64encode(data).decode()[:200]}..."
-            if action == "click":
-                if not selector:
-                    return "Нужен selector."
-                page.click(selector, timeout=timeout_ms)
-                page.wait_for_load_state("domcontentloaded", timeout=timeout_ms)
-                return f"Клик по {selector} выполнен. title: {page.title()}"
-            if action == "fill":
-                if not selector:
-                    return "Нужен selector."
-                page.fill(selector, value or "", timeout=timeout_ms)
-                return f"Поле {selector} заполнено."
-            if action == "eval":
-                code = value or selector
-                if not code:
-                    return "Нужен JS в value."
-                result = page.evaluate(code)
-                return json.dumps(result, ensure_ascii=False, default=str)[:MAX_BROWSER_TEXT]
-            return f"Неизвестное действие: {action}"
-        finally:
-            browser.close()
-
-
-async def _tool_browser(arguments, chat_id, client, stats, unrestricted=False):
-    url = _str_arg(arguments, "url")
-    if not url:
-        return "Пустой URL."
-    if not url.startswith(("http://", "https://")):
-        url = "https://" + url
-    guard = _browser_guard(url)
-    if guard:
-        return guard
-    action = _str_arg(arguments, "action", "text") or "text"
-    selector = _str_arg(arguments, "selector")
-    value = arguments.get("value")
-    value = "" if value is None else str(value)
-    wait_ms = _int_arg(arguments, "wait_ms", 0, 0, 30000)
-    timeout_ms = _int_arg(arguments, "timeout", 30, 1, 120) * 1000
-    full_page = bool(arguments.get("full_page"))
-    save_path = _str_arg(arguments, "save_path")
-    try:
-        return await asyncio.to_thread(
-            _run_browser_sync,
-            url,
-            action,
-            selector,
-            value,
-            wait_ms,
-            timeout_ms,
-            full_page,
-            save_path,
-        )
-    except Exception as exc:
-        return f"Ошибка браузера: {type(exc).__name__}: {exc}"
 
 
 async def _tool_web_search(arguments, chat_id, client, stats, unrestricted=False):
@@ -2126,53 +1900,12 @@ async def _tool_memory_list(arguments, chat_id, client, stats, unrestricted=Fals
     return memory.dumps(result)
 
 
-async def _tool_save_skill(arguments, chat_id, client, stats, unrestricted=False):
-    import skills
-
-    name = _str_arg(arguments, "name")
-    description = _str_arg(arguments, "description")
-    body = str(arguments.get("body", ""))
-    tags = arguments.get("tags")
-    result = await asyncio.to_thread(skills.save_skill, name, description, body, tags)
-    return skills.dumps(result)
-
-
-async def _tool_load_skill(arguments, chat_id, client, stats, unrestricted=False):
-    import skills
-
-    name = _str_arg(arguments, "name")
-    result = await asyncio.to_thread(skills.load_skill, name)
-    return skills.dumps(result)
-
-
-async def _tool_list_skills(arguments, chat_id, client, stats, unrestricted=False):
-    import skills
-
-    tag = _str_arg(arguments, "tag")
-    query = _str_arg(arguments, "query")
-    limit = _int_arg(arguments, "limit", 50, 1, 200)
-    result = await asyncio.to_thread(
-        skills.list_skills, tag=tag, query=query, limit=limit
-    )
-    result["stats"] = await asyncio.to_thread(skills.stats)
-    return skills.dumps(result)
-
-
-async def _tool_delete_skill(arguments, chat_id, client, stats, unrestricted=False):
-    import skills
-
-    name = _str_arg(arguments, "name")
-    result = await asyncio.to_thread(skills.delete_skill, name)
-    return skills.dumps(result)
-
-
 _HANDLERS = {
     "evaluate": _tool_evaluate,
     "get_chat_info": _tool_get_chat_info,
     "get_user_info": _tool_get_user_info,
     "get_profile": _tool_get_profile,
     "run_shell": _tool_run_shell,
-    "browser": _tool_browser,
     "web_search": _tool_web_search,
     "fetch_url": _tool_fetch_url,
     "get_time": _tool_get_time,
@@ -2182,10 +1915,6 @@ _HANDLERS = {
     "memory_recall": _tool_memory_recall,
     "memory_forget": _tool_memory_forget,
     "memory_list": _tool_memory_list,
-    "save_skill": _tool_save_skill,
-    "load_skill": _tool_load_skill,
-    "list_skills": _tool_list_skills,
-    "delete_skill": _tool_delete_skill,
     "run_subagent": _tool_run_subagent,
     "read_file": _tool_read_file,
     "write_file": _tool_write_file,
