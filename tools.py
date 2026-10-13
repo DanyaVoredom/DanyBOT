@@ -584,6 +584,16 @@ MEMORY_TOOLS: list[dict[str, Any]] = [
 
 TOOLS = [item for item in TOOLS if item["function"]["name"] not in MEMORY_TOOL_NAMES]
 
+RUN_SUBAGENT_TOOL_NAMES = ("run_subagent",)
+
+RUN_SUBAGENT_TOOLS: list[dict[str, Any]] = [
+    item for item in TOOLS if item["function"]["name"] in RUN_SUBAGENT_TOOL_NAMES
+]
+
+TOOLS = [
+    item for item in TOOLS if item["function"]["name"] not in RUN_SUBAGENT_TOOL_NAMES
+]
+
 FILE_TOOL_NAMES = (
     "read_file",
     "write_file",
@@ -722,7 +732,7 @@ AUTONOMOUS_TOOL_NAMES = (
 
 AUTONOMOUS_TOOLS: list[dict[str, Any]] = [
     item
-    for item in [*FILE_TOOLS, *TOOLS, *MEMORY_TOOLS]
+    for item in [*FILE_TOOLS, *TOOLS, *MEMORY_TOOLS, *RUN_SUBAGENT_TOOLS]
     if item["function"]["name"] in AUTONOMOUS_TOOL_NAMES
 ]
 
@@ -1446,7 +1456,6 @@ async def _tool_run_subagent(arguments, chat_id, client, stats, unrestricted=Fal
         chat_id=chat_id,
         client=client,
         max_rounds=_opt_int_arg(arguments, "max_rounds", 1, None),
-        verify=not unrestricted,
         stats=stats,
         unrestricted=unrestricted,
     )

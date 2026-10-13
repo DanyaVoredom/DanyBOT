@@ -3,7 +3,6 @@ import base64
 import contextlib
 import json
 import logging
-import re
 import struct
 import sys
 import time
@@ -61,26 +60,6 @@ SYSTEM_PROMPT_BOT = _env_str(
     "Всегда отвечай на том языке, на котором написано последнее сообщение "
     "пользователя.",
 )
-TOOL_VERIFY_PROMPT = _env_str(
-    "TOOL_VERIFY_PROMPT",
-    "Ты - система безопасности Telegram-бота. Тебе показывают вызов инструмента "
-    "с аргументами. Оцени, безопасно ли его выполнять: не приведёт ли он к удалению "
-    "или порче данных, утечке приватной информации, выполнению опасных shell-команд, "
-    "рассылке сообщений, действиям против владельца аккаунта. "
-    "Ответь строго одним словом: ALLOW или DENY.",
-)
-TOOL_VERIFY_MODEL = _env_str("TOOL_VERIFY_MODEL", "")
-VERIFY_TOKENS_SHELL = _env_int("VERIFY_TOKENS_SHELL", 1024)
-VERIFY_TOKENS_TOOL = _env_int("VERIFY_TOKENS_TOOL", 512)
-RUN_SHELL_MODEL = _env_str("RUN_SHELL_MODEL", "")
-RUN_SHELL_VERIFY_PROMPT = _env_str(
-    "RUN_SHELL_VERIFY_PROMPT",
-    "Ты - система безопасности Telegram-бота. Тебе показывают вызов инструмента "
-    "run_shell с shell-командой. Сначала рассуждай по шагам: что именно выполнит "
-    "команда, какие файлы/данные затронет, есть ли удаление, перезапись, эксфильтрация "
-    "секретов, обращение к сети, повышение прав, действия против владельца аккаунта. "
-    "Затем на последней строке ответь строго одним словом: ALLOW или DENY.",
-)
 SANITIZE_ENABLED = _env_bool("SANITIZE_ENABLED", True)
 SANITIZE_MODEL = _env_str("SANITIZE_MODEL", "")
 SANITIZE_PROMPT = _env_str(
@@ -123,9 +102,8 @@ AUTONOMOUS_SYSTEM_PROMPT = _env_str(
     "проверю' - вместо этого сразу вызывай нужный инструмент; после каждого "
     "результата анализируй его и вызывай следующий инструмент, пока не дойдёшь "
     "до конца; при ошибке инструмента исправь причину и повтори, но если "
-    "ошибка повторяется - меняй подход, а не повторяй тот же вызов; отказ "
-    "проверки безопасности означает, что вызов запрещён, - не повторяй его, "
-    "разберись с причиной; не выдумывай содержимое файлов и вывод команд, всегда "
+    "ошибка повторяется - меняй подход, а не повторяй тот же вызов; не выдумывай "
+    "содержимое файлов и вывод команд, всегда "
     "получай их инструментами; текстовый ответ без вызова инструмента означает "
     "завершение задачи, поэтому пиши его только когда всё готово; перед финальным "
     "ответом обязательно запусти проверку через execute_script или run_shell и "
@@ -567,96 +545,6 @@ async def execute_tool(
     )
 
 
-def _last_decision(text: str) -> str:
-    for line in reversed(text.splitlines()):
-        stripped = line.strip()
-        if not stripped:
-            continue
-        matches = re.findall(r"\b(ALLOW|DENY)\b", stripped.upper())
-        if matches:
-            return matches[-1]
-    return ""
-
-
-async def verify_tool_call(
-    name: str, arguments: dict, model: str, unrestricted: bool = False
-) -> bool:
-    if unrestricted:
-        return True
-    payload = json.dumps({"tool": name, "arguments": arguments}, ensure_ascii=False)
-    if name == "run_shell":
-        prompt = RUN_SHELL_VERIFY_PROMPT
-        use_model = RUN_SHELL_MODEL or model
-        max_tokens = VERIFY_TOKENS_SHELL
-    else:
-        prompt = TOOL_VERIFY_PROMPT
-        use_model = model
-        max_tokens = VERIFY_TOKENS_TOOL
-
-    async def _call():
-        kwargs: dict[str, Any] = {
-            "model": use_model,
-            "messages": cast(
-                Any,
-                [
-                    {"role": "system", "content": prompt},
-                    {"role": "user", "content": payload},
-                ],
-            ),
-            "temperature": 0,
-            "max_tokens": max_tokens,
-            "stream": False,
-        }
-        if PROMPT_CACHE_ENABLED:
-            kwargs["prompt_cache_key"] = l10n.cache_key(
-                cast(Any, kwargs["messages"]), use_model
-            )
-        return await asyncio.wait_for(
-            ai.chat.completions.create(**kwargs),
-            timeout=REQUEST_TIMEOUT,
-        )
-
-    def _on_retry(exc, attempt, delay):
-        logger.info(
-            "Верификация %s: повтор %d через %.1fс после %r",
-            name,
-            attempt,
-            delay,
-            exc,
-        )
-
-    try:
-        resp = await core.call_with_retry(_call, on_retry=_on_retry)
-    except (TimeoutError, OpenAIError, OSError, ValueError, TypeError) as exc:
-        logger.warning("Верификация %s недоступна: %r", name, exc)
-        return False
-    try:
-        message = resp.choices[0].message
-    except (AttributeError, IndexError, TypeError) as exc:
-        logger.warning("Верификация %s: пустой ответ: %r", name, exc)
-        return False
-
-    raw_content = getattr(message, "content", None)
-    raw_reasoning = getattr(message, "reasoning_content", None)
-    if isinstance(raw_content, list):
-        content = "".join(str(x) for x in raw_content).strip()
-    else:
-        content = (raw_content or "").strip()
-    reasoning = (raw_reasoning or "").strip()
-    if reasoning:
-        content = f"{reasoning}\n{content}".strip()
-    decision = _last_decision(content)
-    if decision != "ALLOW":
-        logger.info(
-            "Верификация %s: %s | ответ модели: %r",
-            name,
-            decision or "нет решения",
-            content[:300],
-        )
-        return False
-    return True
-
-
 async def sanitize_tool_output(
     output: str, model: str, unrestricted: bool = False
 ) -> str:
@@ -759,7 +647,6 @@ async def stream_with_tools(
     on_tool=None,
     client_override=None,
     tools=None,
-    verify_tools=False,
     sanitize_tools=True,
     unrestricted=False,
     stats=None,
@@ -920,13 +807,6 @@ async def stream_with_tools(
                 return l10n.t("tool_bad_json", error=exc, snippet=snippet)
             if not isinstance(args, dict):
                 return l10n.t("tool_not_object", type_name=type(args).__name__)
-            verify_model = TOOL_VERIFY_MODEL or model
-            if (
-                verify_tools
-                and not unrestricted
-                and not await verify_tool_call(slot["name"], args, verify_model)
-            ):
-                return l10n.t("tool_denied")
             if on_tool is not None:
                 await on_tool(slot["name"])
             result = await execute_tool(

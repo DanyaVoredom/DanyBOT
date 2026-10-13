@@ -7,7 +7,7 @@ DanyBOT is a Telegram assistant that runs as a Telegram userbot, a regular Teleg
 - Telegram userbot via Telethon and Telegram bot via aiogram
 - OpenAI-compatible API configuration, including DanyAPI and DeepSeek models
 - Streaming responses, per-chat model and reasoning settings, and Russian/English localization
-- Optional tools for web lookup, file operations, shell commands, memory, and subagents
+- Optional tools for web lookup, file operations, shell commands, memory, and subagents in autonomous mode
 - Manual memory: send a text or JSON memory file in a private chat and it is injected into the system prompt
 - Proxy support and configurable Telegram data center selection
 - SQLite-backed state and history

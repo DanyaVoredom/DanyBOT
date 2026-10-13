@@ -29,7 +29,6 @@ TRUNCATED_MARK = "\n… (вывод обрезан)"
 _RUNTIME: dict[str, Any] = {
     "ai": None,
     "model": "",
-    "verifier": None,
     "stats": None,
     "max_rounds": None,
     "max_tokens": 4096,
@@ -42,7 +41,6 @@ _RUNTIME: dict[str, Any] = {
 def configure(
     ai=None,
     model=None,
-    verifier=None,
     stats=None,
     max_rounds=None,
     max_tokens=None,
@@ -54,8 +52,6 @@ def configure(
         _RUNTIME["ai"] = ai
     if model is not None:
         _RUNTIME["model"] = model
-    if verifier is not None:
-        _RUNTIME["verifier"] = verifier
     if stats is not None:
         _RUNTIME["stats"] = stats
     if max_rounds is not None:
@@ -145,24 +141,14 @@ def _loads(raw):
 
 async def _call_tool(
     tools_module,
-    verifier,
     name,
     arguments,
-    use_model,
     chat_id,
     client,
     stats,
     allowed,
-    verify,
     unrestricted=False,
 ):
-    if verifier is not None and verify and not unrestricted:
-        try:
-            approved = await verifier(name, arguments, use_model)
-        except (OSError, ValueError, TypeError):
-            approved = False
-        if not approved:
-            return name, l10n.t("tool_denied"), False
     try:
         output = await tools_module.execute_tool(
             name, arguments, chat_id, client, stats, unrestricted, allowed
@@ -172,7 +158,7 @@ async def _call_tool(
     text = str(output)
     if len(text) > MAX_TOOL_RESULT:
         text = text[:MAX_TOOL_RESULT] + TRUNCATED_MARK
-    return name, text, True
+    return name, text
 
 
 def _assistant_message(content, tool_calls):
@@ -201,7 +187,6 @@ async def run_subagent(
     client=None,
     max_rounds=None,
     subagent_name="universal",
-    verify=True,
     stats=None,
     unrestricted=False,
 ):
@@ -228,7 +213,6 @@ async def run_subagent(
     rounds_limit = max_rounds if max_rounds is not None else _RUNTIME["max_rounds"]
     if rounds_limit is not None:
         rounds_limit = min(max(1, int(rounds_limit)), MAX_ROUNDS)
-    verifier = cast(Any, _RUNTIME["verifier"])
     tool_stats = stats if stats is not None else _RUNTIME["stats"]
     allowed = tools_module.tool_names_of(selected_tools)
     logger.debug("Субагент %s: %s", subagent_name, str(task)[:120])
@@ -296,15 +280,12 @@ async def run_subagent(
             *(
                 _call_tool(
                     tools_module,
-                    verifier,
                     name,
                     arguments,
-                    use_model,
                     chat_id,
                     client,
                     tool_stats,
                     allowed,
-                    verify,
                     unrestricted,
                 )
                 for _call_id, name, arguments in calls
@@ -320,9 +301,8 @@ async def run_subagent(
                 )
                 content_text = l10n.t("tool_error", name=name, error=outcome)
             else:
-                used_name, content_text, ran = outcome
-                if ran:
-                    result["tools_used"].append(used_name)
+                used_name, content_text = outcome
+                result["tools_used"].append(used_name)
             messages.append(
                 {
                     "role": "tool",
@@ -371,7 +351,6 @@ async def run_subagents(
     chat_id=None,
     client=None,
     max_rounds=None,
-    verify=True,
     stats=None,
     unrestricted=False,
 ):
@@ -406,7 +385,6 @@ async def run_subagents(
             client=client,
             max_rounds=_model_rounds(spec.get("max_rounds"), max_rounds),
             subagent_name=name,
-            verify=verify,
             stats=stats,
             unrestricted=unrestricted,
         )

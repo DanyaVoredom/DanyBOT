@@ -41,7 +41,6 @@ async def run():
     subagents.configure(
         ai=userbot.ai,
         model=userbot.SUBAGENT_MODEL or userbot.DANYAPI_MODEL,
-        verifier=userbot.verify_tool_call,
         stats=userbot._bot_stats,
         max_rounds=userbot.SUBAGENT_MAX_ROUNDS,
         max_tokens=userbot.MAX_TOKENS,

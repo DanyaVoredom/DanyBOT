@@ -1749,7 +1749,6 @@ async def stream_answer(
                     on_tool,
                     client_override=tool_client,
                     tools=tools,
-                    verify_tools=not unrestricted,
                     sanitize_tools=userbot_module.SANITIZE_ENABLED,
                     unrestricted=unrestricted,
                     stats=stats,
