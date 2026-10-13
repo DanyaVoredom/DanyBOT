@@ -62,6 +62,7 @@ Useful settings:
 | `DANYAPI_MODEL` | Default model name |
 | `DANYAPI_KEY` | API key |
 | `OWNER_IDS` | Comma-separated Telegram owner IDs |
+| `SHUTDOWN_GRACE` | Seconds to wait for running requests before shutdown (default 60); set below the service stop timeout |
 | `PROXY_ENABLED` | Enable proxy configuration |
 | `PROXY_TYPE`, `PROXY_HOST`, `PROXY_PORT` | Proxy connection settings |
 | `AUTONOMOUS_ROOT` | Default working directory for autonomous tools |

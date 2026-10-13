@@ -4,6 +4,7 @@ import logging
 import signal
 
 import bot
+import core
 import subagents
 import tools
 import userbot
@@ -13,6 +14,24 @@ logging.basicConfig(
     format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
 )
 logger = logging.getLogger("danybot.main")
+
+
+async def _let_sessions_finish(grace):
+    """Мягкая остановка: даём активным запросам завершиться, не обрывая их."""
+    if grace <= 0:
+        return
+    deadline = asyncio.get_running_loop().time() + grace
+
+    async def wait_registry(registry):
+        remaining = deadline - asyncio.get_running_loop().time()
+        if remaining > 0:
+            await registry.wait_running(remaining)
+
+    with contextlib.suppress(Exception, asyncio.CancelledError):
+        await asyncio.gather(
+            wait_registry(userbot.SESSIONS),
+            wait_registry(bot.SESSIONS),
+        )
 
 
 async def _flush_savers():
@@ -102,6 +121,7 @@ async def run():
                 task.cancel()
         with contextlib.suppress(Exception, asyncio.CancelledError):
             await asyncio.gather(*all_tasks, return_exceptions=True)
+        await _let_sessions_finish(core.SHUTDOWN_GRACE)
         for cleanup in (userbot.disconnect_quietly, bot.disconnect_quietly):
             with contextlib.suppress(Exception, asyncio.CancelledError):
                 await cleanup()

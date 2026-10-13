@@ -293,8 +293,16 @@ async def run_subagent(
         )
         for (call_id, name, _arguments), outcome in zip(calls, outcomes, strict=True):
             if isinstance(outcome, asyncio.CancelledError):
-                raise outcome
-            if isinstance(outcome, BaseException):
+                if core.is_own_cancellation():
+                    raise outcome
+                logger.warning(
+                    "Субагент %s: инструмент %s вернул CancelledError без отмены "
+                    "задачи, считаю сбоем",
+                    subagent_name,
+                    name,
+                )
+                content_text = l10n.t("tool_error", name=name, error=outcome)
+            elif isinstance(outcome, BaseException):
                 logger.warning(
                     "Субагент %s: сбой инструмента %s: %r", subagent_name, name, outcome
                 )
@@ -321,7 +329,13 @@ async def _gather_workers(fn, specs):
     out = []
     for spec, outcome in zip(specs, results, strict=True):
         if isinstance(outcome, asyncio.CancelledError):
-            raise outcome
+            if core.is_own_cancellation():
+                raise outcome
+            logger.warning(
+                "Субагент %s вернул CancelledError без отмены задачи, считаю сбоем",
+                spec.get("name", "universal"),
+            )
+            outcome = RuntimeError("CancelledError без отмены задачи")
         if isinstance(outcome, BaseException):
             logger.warning(
                 "Субагент %s провалился: %r", spec.get("name", "universal"), outcome

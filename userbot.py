@@ -830,8 +830,15 @@ async def stream_with_tools(
         )
         for (call_id, slot), outcome in zip(slots, results, strict=True):
             if isinstance(outcome, asyncio.CancelledError):
-                raise outcome
-            if isinstance(outcome, BaseException):
+                if core.is_own_cancellation():
+                    raise outcome
+                logger.warning(
+                    "Инструмент %s вернул CancelledError без отмены задачи, "
+                    "считаю сбоем инструмента",
+                    slot["name"],
+                )
+                content = f"Ошибка инструмента {slot['name']}: CancelledError"
+            elif isinstance(outcome, BaseException):
                 logger.warning("Инструмент %s упал: %r", slot["name"], outcome)
                 content = f"Ошибка инструмента {slot['name']}: {outcome}"
             else:

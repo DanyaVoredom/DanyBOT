@@ -1347,6 +1347,11 @@ CANCEL_NEW_REQUEST = "new_request"
 CANCEL_MODE_OFF = "mode_off"
 CANCEL_SHUTDOWN = "shutdown"
 
+# Сколько секунд при остановке ждём завершения активных запросов, прежде чем
+# оборвать их. Авторелоад (перезапуск при обновлении кода) тогда не убивает
+# запрос на середине, если он успевает завершиться.
+SHUTDOWN_GRACE = max(0.0, _env_float("SHUTDOWN_GRACE", 60.0))
+
 
 async def _run_after(coro, previous):
     pending = {task for task in previous if not task.done()}
@@ -1451,6 +1456,19 @@ class SessionRegistry:
             await asyncio.wait_for(
                 asyncio.gather(*tasks, return_exceptions=True), timeout
             )
+
+    async def wait_running(self, timeout: float) -> None:
+        """Дать активным запросам завершиться самим (мягкое выключение)."""
+        tasks = [
+            task
+            for slot in list(self._slots.values())
+            for task in list(slot["tasks"])
+            if not task.done()
+        ]
+        if not tasks or timeout <= 0:
+            return
+        with contextlib.suppress(Exception, asyncio.CancelledError):
+            await asyncio.wait(tasks, timeout=timeout)
 
     def is_running(self, chat_id) -> bool:
         return bool(self._live(chat_id))
@@ -1763,6 +1781,8 @@ async def stream_answer(
             if cancel_reason_fn is not None:
                 with contextlib.suppress(Exception):
                     reason = cancel_reason_fn() or ""
+            task = asyncio.current_task()
+            requested = task is not None and task.cancelling() > 0
             notice = (
                 l10n.t("interrupted_notice")
                 if reason == CANCEL_NEW_REQUEST
@@ -1774,9 +1794,16 @@ async def stream_answer(
             else:
                 text = f"{text}\n\n{notice}"
             if logger is not None:
-                logger.info(
-                    "Ответ в чате %s прерван (причина: %s)", chat_id, reason or "?"
-                )
+                if requested or reason:
+                    logger.info(
+                        "Ответ в чате %s прерван (причина: %s)", chat_id, reason or "?"
+                    )
+                else:
+                    logger.warning(
+                        "Ответ в чате %s прерван ложной отменой "
+                        "(CancelledError без отмены задачи)",
+                        chat_id,
+                    )
             with contextlib.suppress(BaseException):
                 await asyncio.shield(deliver(text))
             raise
