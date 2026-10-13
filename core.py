@@ -1873,6 +1873,7 @@ async def stream_answer(
     progress_fn=None,
     reasoning_effort=None,
     cancel_reason_fn=None,
+    background_done_fn=None,
 ):
     import userbot as userbot_module
 
@@ -1926,6 +1927,7 @@ async def stream_answer(
                     stats=stats,
                     on_progress=progress_fn,
                     reasoning_effort=reasoning_effort,
+                    background_done_fn=background_done_fn,
                 )
         except caught as exc:
             error = exc

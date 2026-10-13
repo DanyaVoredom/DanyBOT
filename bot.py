@@ -625,6 +625,175 @@ async def edit_text(chat_id, msg_id, text, logger=None):
     )
 
 
+async def _send_to_chat(chat_id, text):
+    return await _tg_call(
+        get_bot_client().bot.send_message(chat_id=_chat_ref(chat_id), text=text)
+    )
+
+
+class _ResumeEvent:
+    def __init__(self, chat_id):
+        self.chat_id = chat_id
+
+    async def reply(self, text):
+        return SentMessage(await _send_to_chat(self.chat_id, text))
+
+
+def _make_background_done(sender_id):
+    async def _done(chat_id, text):
+        await _background_deliver(chat_id, text, sender_id)
+
+    return _done
+
+
+async def _background_deliver(chat_id, text, sender_id) -> None:
+    try:
+        await _send_to_chat(chat_id, text)
+    except (RPCError, OSError, ValueError, TypeError) as exc:
+        logger.warning(
+            "Бот: не удалось отправить уведомление о фоновых задачах в %s: %r",
+            chat_id,
+            exc,
+        )
+        return
+    autonomous = autonomous_active_for(sender_id, chat_id)
+    limit = core.history_limit(
+        chat_id,
+        True,
+        userbot.DM_HISTORY_LIMIT,
+        userbot.GROUP_HISTORY_LIMIT,
+        unbounded=autonomous,
+    )
+    async with ctx_lock:
+        hist = core.history_for(chat_history, chat_id, limit)
+        hist.append({"role": "user", "content": text})
+    HISTORY_SAVER.mark_dirty()
+    if not userbot.background_chain_take(chat_id):
+        logger.warning("Бот: цепочка фоновых задач в чате %s остановлена", chat_id)
+        return
+    await _resume_after_background(chat_id, sender_id)
+
+
+async def _resume_after_background(chat_id, sender_id) -> None:
+    autonomous = autonomous_active_for(sender_id, chat_id)
+    mode = "autonomous" if autonomous else "bot"
+    model = model_overrides.get(chat_id, userbot.DANYAPI_MODEL)
+    is_owner = sender_id in userbot.OWNER_IDS
+    limit_ctx = (
+        None
+        if autonomous
+        else (
+            userbot.DM_HISTORY_LIMIT if chat_id > 0 else userbot.GROUP_HISTORY_LIMIT
+        )
+    )
+
+    def system_fn(_cid):
+        return userbot.system_for(
+            _cid, mode=mode, with_contract=(mode == "autonomous")
+        )
+
+    messages = await core.prepare_messages(
+        STORE,
+        chat_id,
+        userbot.DM_HISTORY_LIMIT,
+        userbot.GROUP_HISTORY_LIMIT,
+        system_fn,
+        is_private=chat_id > 0,
+        unbounded=autonomous,
+    )
+    if autonomous:
+        tool_menu = tools_module.AUTONOMOUS_TOOLS
+    elif is_owner:
+        tool_menu = tools_module.BOT_TOOLS
+    else:
+        tool_menu = tools_module.PUBLIC_TOOLS
+    event = _ResumeEvent(chat_id)
+    delivery: dict[str, bool] = {}
+    progress: dict[str, str] = {"reason": ""}
+    task_token: list[Any] = [None]
+
+    def on_progress(rounds, calls_made, reason=""):
+        if reason:
+            progress["reason"] = reason
+        TASKS.progress(chat_id, rounds=rounds, tools=calls_made, token=task_token[0])
+
+    async def generate():
+        prompt = str(messages[-1].get("content", "")) if messages else ""
+        record = TASKS.begin(
+            chat_id, prompt, model=model, autonomous=autonomous, owner=is_owner
+        )
+        task_token[0] = record.get("token")
+        try:
+            answer = await core.stream_answer(
+                STORE,
+                event=event,
+                chat_id=chat_id,
+                is_self=False,
+                messages=messages,
+                model=model,
+                prefix="",
+                self_edit_id=None,
+                render_fn=core.make_render(
+                    userbot.render_response, reasoning_hidden, tools_hidden, chat_id
+                ),
+                edit_fn=edit_text,
+                reply_fn=safe_reply,
+                action=get_bot_client().action(chat_id, "typing"),
+                stream_fn=userbot.stream_with_tools,
+                tool_client=get_bot_client(),
+                tools=tool_menu,
+                edit_interval=userbot.EDIT_INTERVAL,
+                owner_id=sender_id,
+                logger=logger,
+                stats=_bot_stats,
+                delivery=delivery,
+                progress_fn=on_progress,
+                reasoning_effort=_reasoning_effort_for(chat_id),
+                cancel_reason_fn=SESSIONS.reason,
+                background_done_fn=_make_background_done(sender_id),
+            )
+        except asyncio.CancelledError:
+            TASKS.finish(
+                chat_id,
+                core.TASK_INTERRUPTED,
+                reason=l10n.t("task_reason_interrupted"),
+                token=record.get("token"),
+            )
+            raise
+        except BaseException as exc:
+            TASKS.finish(
+                chat_id,
+                core.TASK_FAILED,
+                reason=type(exc).__name__,
+                token=record.get("token"),
+            )
+            raise
+        TASKS.finish(
+            chat_id,
+            core.TASK_STOPPED if progress["reason"] else core.TASK_DONE,
+            reason=progress["reason"],
+            token=record.get("token"),
+        )
+        if answer.strip():
+            async with ctx_lock:
+                ahist = core.history_for(chat_history, chat_id, limit_ctx)
+                ahist.append({"role": "assistant", "content": answer})
+            HISTORY_SAVER.mark_dirty()
+        return answer
+
+    task = SESSIONS.start(
+        chat_id, generate(), logger=logger, scope="owner" if is_owner else "other"
+    )
+    try:
+        await task
+    except asyncio.CancelledError:
+        if core.is_own_cancellation():
+            raise
+        logger.info("Бот: фоновое продолжение в чате %s прервано", chat_id)
+    except userbot.HANDLER_ERRORS:
+        logger.exception("Бот: ошибка фонового продолжения в чате %s", chat_id)
+
+
 async def handler(event: Any):
     user = getattr(getattr(event, "message", None), "from_user", None)
     if user is None:
@@ -671,6 +840,7 @@ async def _handler_impl(event: Any):
 
     text = message.message
     is_self = bool(message.out)
+    userbot.reset_background_chain(chat_id)
 
     if is_private and await _sender_is_bot(event):
         return
@@ -869,6 +1039,9 @@ async def _handler_impl(event: Any):
                 save_history()
                 if is_autonomous(chat_id):
                     await userbot.refresh_contract()
+                if command and command[0] == "clear":
+                    userbot.cancel_background(chat_id)
+                    userbot.reset_background_chain(chat_id)
             await safe_reply(event, text_out)
             return
 
@@ -1028,6 +1201,11 @@ async def _handler_impl(event: Any):
                 progress_fn=on_progress,
                 reasoning_effort=_reasoning_effort_for(chat_id),
                 cancel_reason_fn=SESSIONS.reason,
+                background_done_fn=(
+                    _make_background_done(sender_id)
+                    if is_private and is_owner
+                    else None
+                ),
             )
         except asyncio.CancelledError:
             TASKS.finish(

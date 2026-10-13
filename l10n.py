@@ -314,6 +314,13 @@ _T = {
     "subagent_limit": "Subagent step limit reached.",
     "subagent_error": "Subagent error: {error}",
     "subagent_failed": "Subagent {name} failed: {error}",
+    "tool_background_started": (
+        "Task {name} (#{id}) is running in the background. Its result will arrive "
+        "as a separate notification message. Do not call this tool again and do "
+        "not poll its status; continue with other work."
+    ),
+    "background_done_header": "Background task {name} (#{id}) finished:",
+    "background_failed_header": "Background task {name} (#{id}) failed:",
 }
 
 _RU = {
@@ -508,6 +515,13 @@ _RU = {
     "subagent_limit": "Достигнут лимит шагов субагента.",
     "subagent_error": "Ошибка субагента: {error}",
     "subagent_failed": "Субагент {name} провалился: {error}",
+    "tool_background_started": (
+        "Задача {name} (#{id}) выполняется в фоне. Результат придёт отдельным "
+        "уведомлением. Не вызывай этот инструмент повторно и не опрашивай "
+        "статус; продолжай другую работу."
+    ),
+    "background_done_header": "Фоновая задача {name} (#{id}) завершена:",
+    "background_failed_header": "Фоновая задача {name} (#{id}) провалилась:",
 }
 
 _UK = {

@@ -8,6 +8,7 @@ DanyBOT is a Telegram assistant that runs as a Telegram userbot, a regular Teleg
 - OpenAI-compatible API configuration, including DanyAPI and DeepSeek models
 - Streaming responses, per-chat model and reasoning settings, and Russian/English localization
 - Optional tools for web lookup, file operations, shell commands, and subagents in autonomous mode
+- Background tool calls: a slow owner tool keeps running after the answer, its result is posted to the chat and the model resumes automatically
 - Manual memory: send a text or JSON memory file in a private chat and it is injected into the system prompt
 - Proxy support and configurable Telegram data center selection
 - SQLite-backed state and history
@@ -66,6 +67,9 @@ Useful settings:
 | `PROXY_ENABLED` | Enable proxy configuration |
 | `PROXY_TYPE`, `PROXY_HOST`, `PROXY_PORT` | Proxy connection settings |
 | `AUTONOMOUS_ROOT` | Default working directory for autonomous tools |
+| `BACKGROUND_AFTER` | Seconds before a running owner tool is detached to run in the background (default 60, 0 disables) |
+| `BACKGROUND_DEBOUNCE` | Seconds to collect finished background tasks before one notification (default 3) |
+| `BACKGROUND_CHAIN_MAX` | Max consecutive background notifications that auto-resume the model without new user input (default 5) |
 | `CONTRACT_ENABLED`, `CONTRACT_URL` | Load optional agent instructions |
 
 ## Commands

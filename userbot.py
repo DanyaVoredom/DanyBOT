@@ -1,6 +1,7 @@
 import asyncio
 import base64
 import contextlib
+import functools
 import json
 import logging
 import struct
@@ -134,6 +135,11 @@ SUBAGENT_ENABLED = _env_bool("SUBAGENT_ENABLED", True)
 SUBAGENT_MODEL = _env_str("SUBAGENT_MODEL", "")
 SUBAGENT_MAX_ROUNDS = _env_pos_int("SUBAGENT_MAX_ROUNDS")
 SUBAGENT_CONCURRENCY = _env_pos_int("SUBAGENT_CONCURRENCY")
+
+BACKGROUND_AFTER = max(0.0, _env_float("BACKGROUND_AFTER", 60.0))
+BACKGROUND_DEBOUNCE = max(0.0, _env_float("BACKGROUND_DEBOUNCE", 3.0))
+BACKGROUND_CHAIN_MAX = max(0, _env_int("BACKGROUND_CHAIN_MAX", 5))
+BACKGROUND_NOTICE_CHARS = 2000
 
 
 def _env_id_set(name: str) -> set[int]:
@@ -656,6 +662,7 @@ async def stream_with_tools(
     stats=None,
     on_progress=None,
     reasoning_effort=None,
+    background_done_fn=None,
 ):
     working: list[dict[str, Any]] = [dict(m) for m in messages]
     rounds = 0
@@ -828,12 +835,50 @@ async def stream_with_tools(
                 )
             return result
 
-        results: list[Any] = list(
-            await asyncio.gather(
-                *(run_slot(slot) for _call_id, slot in slots), return_exceptions=True
-            )
+        entries = [
+            (call_id, slot, asyncio.ensure_future(run_slot(slot)))
+            for call_id, slot in slots
+        ]
+        detach = (
+            background_done_fn is not None and BACKGROUND_AFTER > 0 and unrestricted
         )
-        for (call_id, slot), outcome in zip(slots, results, strict=True):
+        try:
+            if detach:
+                done, _pending = await asyncio.wait(
+                    [task for _call_id, _slot, task in entries],
+                    timeout=BACKGROUND_AFTER,
+                )
+            else:
+                await asyncio.gather(
+                    *(task for _call_id, _slot, task in entries),
+                    return_exceptions=True,
+                )
+                done = {task for _call_id, _slot, task in entries}
+        except BaseException:
+            for _call_id, _slot, task in entries:
+                task.cancel()
+            raise
+        for call_id, slot, task in entries:
+            if task not in done:
+                job_id = _background_spawn(
+                    chat_id, slot["name"], task, background_done_fn
+                )
+                working.append(
+                    {
+                        "role": "tool",
+                        "tool_call_id": call_id,
+                        "content": l10n.t(
+                            "tool_background_started", name=slot["name"], id=job_id
+                        ),
+                    }
+                )
+                continue
+            if task.cancelled():
+                outcome: Any = asyncio.CancelledError()
+            else:
+                outcome = task.exception()
+                if outcome is None:
+                    outcome = task.result()
             if isinstance(outcome, asyncio.CancelledError):
                 if core.is_own_cancellation():
                     raise outcome
@@ -855,6 +900,268 @@ async def stream_with_tools(
                     "content": content,
                 }
             )
+
+
+_background_jobs: dict[int, dict[int, dict[str, Any]]] = {}
+_background_pending: dict[int, list[dict[str, Any]]] = {}
+_background_flushers: dict[int, Any] = {}
+_background_chain: dict[int, int] = {}
+_background_seq = 0
+
+
+def reset_background_chain(chat_id) -> None:
+    _background_chain.pop(chat_id, None)
+
+
+def background_chain_take(chat_id) -> bool:
+    used = _background_chain.get(chat_id, 0)
+    if used >= BACKGROUND_CHAIN_MAX:
+        return False
+    _background_chain[chat_id] = used + 1
+    return True
+
+
+def _background_spawn(chat_id, name, task, done_fn) -> int:
+    global _background_seq
+    _background_seq += 1
+    job_id = _background_seq
+    _background_jobs.setdefault(chat_id, {})[job_id] = {
+        "id": job_id,
+        "name": name,
+        "task": task,
+    }
+    task.add_done_callback(
+        functools.partial(_background_finished, chat_id, job_id, name, done_fn)
+    )
+    return job_id
+
+
+def _background_finished(chat_id, job_id, name, done_fn, task) -> None:
+    jobs = _background_jobs.get(chat_id)
+    if jobs is not None:
+        jobs.pop(job_id, None)
+        if not jobs:
+            _background_jobs.pop(chat_id, None)
+    if task.cancelled():
+        return
+    exc = task.exception()
+    if exc is None:
+        entry = {
+            "id": job_id,
+            "name": name,
+            "ok": True,
+            "result": str(task.result() or "").strip(),
+            "lang": l10n.current_lang(),
+        }
+    else:
+        entry = {
+            "id": job_id,
+            "name": name,
+            "ok": False,
+            "error": f"{type(exc).__name__}: {exc}",
+            "lang": l10n.current_lang(),
+        }
+    try:
+        _background_enqueue(chat_id, entry, done_fn)
+    except RuntimeError:
+        logger.warning("Фоновая задача %s (#%s): цикл уже остановлен", name, job_id)
+
+
+def _background_enqueue(chat_id, entry, done_fn) -> None:
+    entry["done_fn"] = done_fn
+    _background_pending.setdefault(chat_id, []).append(entry)
+    flusher = _background_flushers.get(chat_id)
+    if flusher is None or flusher.done():
+        _background_flushers[chat_id] = asyncio.create_task(_background_flush(chat_id))
+
+
+def _background_notice_text(entries) -> str:
+    parts: list[str] = []
+    for entry in entries:
+        key = "background_done_header" if entry["ok"] else "background_failed_header"
+        parts.append(
+            l10n.t(key, lang=entry.get("lang"), name=entry["name"], id=entry["id"])
+        )
+        body = entry.get("result") or entry.get("error") or ""
+        if body:
+            parts.append(body)
+    text = "\n".join(parts).strip()
+    if len(text) > BACKGROUND_NOTICE_CHARS:
+        text = text[:BACKGROUND_NOTICE_CHARS] + "…"
+    return text
+
+
+async def _background_flush(chat_id) -> None:
+    try:
+        if BACKGROUND_DEBOUNCE > 0:
+            await asyncio.sleep(BACKGROUND_DEBOUNCE)
+    except asyncio.CancelledError:
+        return
+    _background_flushers.pop(chat_id, None)
+    entries = _background_pending.pop(chat_id, [])
+    if not entries:
+        return
+    done_fn = entries[0].get("done_fn")
+    if done_fn is None:
+        return
+    text = _background_notice_text(entries)
+    try:
+        await done_fn(chat_id, text)
+    except asyncio.CancelledError:
+        raise
+    except (RPCError, OSError, ValueError, TypeError, RuntimeError) as exc:
+        logger.warning("Не удалось обработать фоновые задачи чата %s: %r", chat_id, exc)
+
+
+def cancel_background(chat_id) -> None:
+    _background_pending.pop(chat_id, None)
+    flusher = _background_flushers.pop(chat_id, None)
+    if flusher is not None and not flusher.done():
+        flusher.cancel()
+    jobs = _background_jobs.pop(chat_id, {})
+    for job in jobs.values():
+        job["task"].cancel()
+
+
+async def cancel_background_all() -> None:
+    for chat_id in list(_background_jobs):
+        cancel_background(chat_id)
+    for flusher in list(_background_flushers.values()):
+        if not flusher.done():
+            flusher.cancel()
+    _background_flushers.clear()
+    _background_pending.clear()
+    _background_chain.clear()
+
+
+class _ResumeEvent:
+    def __init__(self, chat_id):
+        self.chat_id = chat_id
+
+    async def reply(self, text):
+        return await get_client().send_message(self.chat_id, text)
+
+
+def _make_background_done(sender_id):
+    async def _done(chat_id, text):
+        await _background_deliver(chat_id, text, sender_id)
+
+    return _done
+
+
+async def _background_deliver(chat_id, text, sender_id) -> None:
+    try:
+        await get_client().send_message(chat_id, text)
+    except (RPCError, OSError, ValueError, TypeError) as exc:
+        logger.warning(
+            "Не удалось отправить уведомление о фоновых задачах в %s: %r", chat_id, exc
+        )
+        return
+    if not background_chain_take(chat_id):
+        logger.warning("Цепочка фоновых задач в чате %s остановлена", chat_id)
+        return
+    await _resume_after_background(chat_id, text, sender_id)
+
+
+async def _resume_after_background(chat_id, prompt, sender_id) -> None:
+    owner = sender_id in OWNER_IDS
+    model = model_for(chat_id)
+    limit = DM_HISTORY_LIMIT if chat_id > 0 else GROUP_HISTORY_LIMIT
+
+    def system_fn(_cid):
+        return system_for(_cid, mode="userbot")
+
+    async with ctx_lock:
+        hist = list(chat_history.get(chat_id, ()))
+    messages = [
+        {"role": "system", "content": system_fn(chat_id)},
+        *hist[-limit:],
+        {"role": "user", "content": prompt},
+    ]
+    event = _ResumeEvent(chat_id)
+    delivery: dict[str, bool] = {}
+    tool_menu = TOOLS if owner else tools_module.PUBLIC_TOOLS
+    progress: dict[str, str] = {"reason": ""}
+    task_token: list[Any] = [None]
+
+    def on_progress(rounds, calls_made, reason=""):
+        if reason:
+            progress["reason"] = reason
+        TASKS.progress(chat_id, rounds=rounds, tools=calls_made, token=task_token[0])
+
+    async def generate():
+        record = TASKS.begin(chat_id, prompt, model=model, owner=owner)
+        task_token[0] = record.get("token")
+        try:
+            answer = await core.stream_answer(
+                STORE,
+                event=event,
+                chat_id=chat_id,
+                is_self=False,
+                messages=messages,
+                model=model,
+                prefix=f"{model}:\n\n",
+                self_edit_id=None,
+                render_fn=core.make_render(
+                    render_response, reasoning_hidden, tools_hidden, chat_id
+                ),
+                edit_fn=edit_text,
+                reply_fn=safe_reply,
+                action=cast(Any, get_client().action(chat_id, "typing")),
+                stream_fn=stream_with_tools,
+                tool_client=None,
+                tools=tool_menu,
+                edit_interval=EDIT_INTERVAL,
+                owner_id=sender_id,
+                logger=logger,
+                stats=_bot_stats,
+                delivery=delivery,
+                progress_fn=on_progress,
+                reasoning_effort=reasoning_effort_for(chat_id),
+                cancel_reason_fn=SESSIONS.reason,
+                background_done_fn=_make_background_done(sender_id),
+            )
+        except asyncio.CancelledError:
+            TASKS.finish(
+                chat_id,
+                core.TASK_INTERRUPTED,
+                reason=l10n.t("task_reason_interrupted"),
+                token=record.get("token"),
+            )
+            raise
+        except BaseException as exc:
+            TASKS.finish(
+                chat_id,
+                core.TASK_FAILED,
+                reason=type(exc).__name__,
+                token=record.get("token"),
+            )
+            raise
+        TASKS.finish(
+            chat_id,
+            core.TASK_STOPPED if progress["reason"] else core.TASK_DONE,
+            reason=progress["reason"],
+            token=record.get("token"),
+        )
+        if answer.strip():
+            async with ctx_lock:
+                chat_history.setdefault(chat_id, deque(maxlen=limit)).append(
+                    {"role": "assistant", "content": answer}
+                )
+            HISTORY_SAVER.mark_dirty()
+        return answer
+
+    task = SESSIONS.start(
+        chat_id, generate(), logger=logger, scope="owner" if owner else "other"
+    )
+    try:
+        await task
+    except asyncio.CancelledError:
+        if core.is_own_cancellation():
+            raise
+        logger.info("Фоновое продолжение в чате %s прервано", chat_id)
+    except HANDLER_ERRORS:
+        logger.exception("Ошибка фонового продолжения в чате %s", chat_id)
 
 
 def _report_progress(on_progress, rounds, calls_made, reason="") -> None:
@@ -1099,6 +1406,9 @@ async def _handler_impl(event: Any):
     sender_id = event.sender_id
     is_self = bool(message.out)
 
+    if not is_self:
+        reset_background_chain(chat_id)
+
     if (chat_id, msg_id) in recent_reply_ids:
         return
 
@@ -1260,6 +1570,9 @@ async def _handler_impl(event: Any):
                 save_state()
             if save_h:
                 save_history()
+                if command and command[0] == "clear":
+                    cancel_background(chat_id)
+                    reset_background_chain(chat_id)
             await safe_reply(event, text_out)
             return
 
@@ -1404,6 +1717,11 @@ async def _handler_impl(event: Any):
                 progress_fn=on_progress,
                 reasoning_effort=reasoning_effort_for(chat_id),
                 cancel_reason_fn=SESSIONS.reason,
+                background_done_fn=(
+                    _make_background_done(sender_id)
+                    if is_private and owner
+                    else None
+                ),
             )
         except asyncio.CancelledError:
             TASKS.finish(

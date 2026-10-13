@@ -36,6 +36,7 @@ async def _let_sessions_finish(grace):
 
 async def _flush_savers():
     steps = (
+        userbot.cancel_background_all,
         userbot.HISTORY_SAVER.flush,
         bot.HISTORY_SAVER.flush,
         tools.close_httpx_client,
