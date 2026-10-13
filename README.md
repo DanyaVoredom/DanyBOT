@@ -74,6 +74,8 @@ The bot provides `/help` and `/settings`. Owners can use commands for model sele
 
 `/memory` (or `.db memory` in userbot mode) shows or clears the manual memory of the chat. To import manual memory, send a text file (`.txt`, `.md`, `.json`, `.csv`) named `memory.*` or attach any text file with a caption containing `/memory` or `.db memory`. The stored memory is added to the system prompt for that chat.
 
+`/role` manages prompt roles. `/role` shows the active role and the available roles, `/role <name>` enables a role for the chat (or `.db role <name>` in userbot mode), and `/role off` clears it. Owners can add, delete, and inspect roles with `/role add <name> <prompt>`, `/role del <name>`, and `/role show <name>`. The active role prompt is added to the system prompt for that chat.
+
 Autonomous mode exposes powerful local tools, including shell and file operations. Enable it only for trusted owners and configure `AUTONOMOUS_ROOT` for the intended working directory.
 
 ## License

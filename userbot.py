@@ -444,6 +444,11 @@ def system_for(chat_id, mode="userbot", with_contract=False):
     parts = [base]
     if EXTRA_SYSTEM:
         parts.append(EXTRA_SYSTEM)
+    role_name = core.load_chat_role(chat_id)
+    if role_name:
+        role = storage.get_role(role_name)
+        if role and role["prompt"]:
+            parts.append(f"{l10n.t('role_header', name=role['name'])}\n{role['prompt']}")
     manual = core.load_manual_memory(chat_id)
     if manual:
         parts.append(f"{l10n.t('manual_memory_header')}\n{manual}")
@@ -973,6 +978,7 @@ def get_help_text() -> str:
             l10n.t("trigger_prompt_cmd"),
             l10n.t("trigger_settings_cmd"),
             l10n.t("trigger_memory_cmd"),
+            l10n.t("trigger_role_cmd"),
             l10n.t("trigger_help_alias"),
         ]
     )
@@ -1217,6 +1223,18 @@ async def _handler_impl(event: Any):
         arg = command[1] if len(command) > 1 else None
         await core.manual_memory_reply(
             chat_id, arg, lambda msg: safe_reply(event, msg)
+        )
+        return
+
+    if command and command[0] == "role":
+        arg = command[1] if len(command) > 1 else None
+        await core.role_command_reply(
+            chat_id,
+            arg,
+            is_private,
+            sender_id in OWNER_IDS,
+            sender_id or 0,
+            lambda msg: safe_reply(event, msg),
         )
         return
 

@@ -393,6 +393,7 @@ SUB_ALIASES = {
     "settings": ("settings",),
     "lang": ("lang", "language"),
     "memory": ("memory",),
+    "role": ("role",),
 }
 
 _SUB_LOOKUP = {
@@ -438,6 +439,8 @@ def handle_commands(text) -> tuple[str, Any] | None:
         return ("effort", arg or None)
     if cmd == "memory":
         return ("memory", arg or None)
+    if cmd == "role":
+        return ("role", arg or None)
     return (cmd, None)
 
 
@@ -453,6 +456,7 @@ BOT_COMMANDS = {
     "prompt": ("prompt",),
     "lang": ("lang", "language"),
     "memory": ("memory",),
+    "role": ("role",),
     "compact": ("compact",),
 }
 
@@ -488,6 +492,8 @@ def handle_bot_commands(
         return ("lang", arg or None)
     if cmd == "memory":
         return ("memory", arg or None)
+    if cmd == "role":
+        return ("role", arg or None)
     if cmd == "models":
         return ("models", None)
     if cmd == "start":
@@ -1034,6 +1040,154 @@ async def manual_memory_reply(chat_id, arg, reply_fn) -> None:
     if len(text) > len(preview):
         preview += "…"
     await reply_fn(l10n.t("memory_status", chars=len(text), preview=preview))
+
+
+ROLE_NAME_MAX = 32
+ROLE_PROMPT_MAX = 4000
+ROLE_SHOW_MAX = 3000
+ROLE_PREVIEW = 120
+ROLE_LIST_MAX = 30
+ROLE_CLEAR_WORDS = frozenset(
+    {"off", "none", "clear", "reset", "default", "нет", "выкл", "сброс"}
+)
+_ROLE_ADD_WORDS = frozenset({"add", "save"})
+_ROLE_DEL_WORDS = frozenset({"del", "delete", "remove"})
+_ROLE_SHOW_WORDS = frozenset({"show", "info"})
+
+
+def role_scope(chat_id) -> str:
+    return f"role:{chat_id}"
+
+
+def load_chat_role(chat_id) -> str:
+    return storage.load_blob(role_scope(chat_id)) or ""
+
+
+def save_chat_role(chat_id, name) -> bool:
+    cleaned = str(name or "").strip().lower()
+    if not cleaned:
+        return False
+    return storage.save_blob(role_scope(chat_id), cleaned)
+
+
+def clear_chat_role(chat_id) -> bool:
+    if not load_chat_role(chat_id):
+        return False
+    return storage.delete_blob(role_scope(chat_id))
+
+
+def _role_preview(role) -> str:
+    text = " ".join(str(role.get("description") or role.get("prompt") or "").split())
+    if len(text) > ROLE_PREVIEW:
+        text = text[:ROLE_PREVIEW] + "…"
+    return text
+
+
+def _roles_text() -> str:
+    roles = storage.list_roles()
+    shown = roles[:ROLE_LIST_MAX]
+    if not shown:
+        return l10n.t("role_list_empty")
+    lines = []
+    for role in shown:
+        preview = _role_preview(role)
+        lines.append(f"- {role['name']}: {preview}" if preview else f"- {role['name']}")
+    if len(roles) > len(shown):
+        lines.append("…")
+    return "\n".join(lines)
+
+
+def role_status_text(chat_id) -> str:
+    current = load_chat_role(chat_id)
+    head = l10n.t("role_header", name=current) if current else l10n.t("role_none")
+    return "\n\n".join(
+        [head, l10n.t("role_list_title"), _roles_text(), l10n.t("role_usage")]
+    )
+
+
+async def role_command_reply(
+    chat_id, arg, is_private, is_owner, author_id, reply_fn
+) -> None:
+    raw = str(arg or "").strip()
+    if not raw:
+        await reply_fn(role_status_text(chat_id))
+        return
+    head, _, tail = raw.partition(" ")
+    head = head.lower()
+    tail = tail.strip()
+
+    if head in ROLE_CLEAR_WORDS:
+        if not is_private and not is_owner:
+            return
+        cleared = clear_chat_role(chat_id)
+        await reply_fn(l10n.t("role_cleared") if cleared else l10n.t("role_none"))
+        return
+
+    if head in _ROLE_ADD_WORDS:
+        if not is_owner:
+            await reply_fn(l10n.t("command_owner_only"))
+            return
+        name, _, prompt = tail.partition(" ")
+        name = name.strip()
+        prompt = prompt.strip()
+        if not name or len(name) > ROLE_NAME_MAX or not prompt:
+            await reply_fn(l10n.t("role_usage"))
+            return
+        if len(prompt) > ROLE_PROMPT_MAX:
+            await reply_fn(l10n.t("role_prompt_too_long", limit=ROLE_PROMPT_MAX))
+            return
+        key = name.lower()
+        if not storage.save_role(key, prompt, author_id=author_id):
+            await reply_fn(l10n.t("role_usage"))
+            return
+        await reply_fn(l10n.t("role_added", name=key, chars=len(prompt)))
+        return
+
+    if head in _ROLE_DEL_WORDS:
+        if not is_owner:
+            await reply_fn(l10n.t("command_owner_only"))
+            return
+        name = tail.partition(" ")[0].strip()
+        if not name:
+            await reply_fn(l10n.t("role_usage"))
+            return
+        role = storage.get_role(name)
+        if role is None:
+            await reply_fn(l10n.t("role_not_found", name=name))
+            return
+        if role["builtin"]:
+            await reply_fn(l10n.t("role_builtin", name=role["name"]))
+            return
+        storage.delete_role(role["name"])
+        await reply_fn(l10n.t("role_deleted", name=role["name"]))
+        return
+
+    if head in _ROLE_SHOW_WORDS:
+        name = tail.partition(" ")[0].strip()
+        if not name:
+            await reply_fn(l10n.t("role_usage"))
+            return
+        role = storage.get_role(name)
+        if role is None:
+            await reply_fn(l10n.t("role_not_found", name=name))
+            return
+        prompt = role["prompt"]
+        preview = prompt[:ROLE_SHOW_MAX]
+        if len(prompt) > len(preview):
+            preview += "…"
+        await reply_fn(
+            l10n.t("role_show", name=role["name"], chars=len(prompt), preview=preview)
+        )
+        return
+
+    if not is_private and not is_owner:
+        return
+    role = storage.get_role(head)
+    if role is None:
+        await reply_fn(l10n.t("role_not_found", name=head))
+        return
+    save_chat_role(chat_id, role["name"])
+    await reply_fn(l10n.t("role_set", name=role["name"]))
 
 
 async def safe_reply(event, text, attempts, recent_ids):

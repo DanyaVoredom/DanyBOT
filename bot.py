@@ -134,6 +134,7 @@ def _menu_commands(lang: str | None = None) -> list[BotCommand]:
         BotCommand(command="settings", description=l10n.t("cmd_settings", lang)),
         BotCommand(command="lang", description=l10n.t("cmd_lang", lang)),
         BotCommand(command="memory", description=l10n.t("cmd_memory", lang)),
+        BotCommand(command="role", description=l10n.t("cmd_role", lang)),
     ]
 
 
@@ -817,6 +818,18 @@ async def _handler_impl(event: Any):
         arg = command[1] if len(command) > 1 else None
         await core.manual_memory_reply(
             chat_id, arg, lambda msg: safe_reply(event, msg)
+        )
+        return
+
+    if command and command[0] == "role":
+        arg = command[1] if len(command) > 1 else None
+        await core.role_command_reply(
+            chat_id,
+            arg,
+            is_private,
+            sender_id in userbot.OWNER_IDS,
+            sender_id or 0,
+            lambda msg: safe_reply(event, msg),
         )
         return
 
