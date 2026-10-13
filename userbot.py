@@ -711,6 +711,21 @@ def _merge_tool_name(current: str, incoming: str, allowed) -> str:
     return current + incoming
 
 
+_STREAM_TRUNCATION_MARKERS = (
+    "ended before",
+    "tool call completed",
+    "incomplete",
+    "truncated",
+    "unexpected end",
+    "stream ended",
+)
+
+
+def _is_stream_truncation(exc: BaseException) -> bool:
+    text = f"{type(exc).__name__} {exc}".lower()
+    return any(marker in text for marker in _STREAM_TRUNCATION_MARKERS)
+
+
 PROMPT_CACHE_ENABLED = _env_bool("PROMPT_CACHE_ENABLED", True)
 REASONING_EFFORTS = ("low", "medium", "high", "max")
 DEFAULT_REASONING_EFFORT = _env_str("DEFAULT_REASONING_EFFORT", "medium").lower()
@@ -846,11 +861,14 @@ async def stream_with_tools(
                 raise
             except Exception as exc:
                 policy_attempts, delay = core.retry_policy(exc, stream_retry)
+                truncated = _is_stream_truncation(exc)
                 retry_stream = (
-                    not emitted_output
-                    and core.is_transient_ai_error(exc)
+                    (not emitted_output or (truncated and not content_parts))
+                    and (core.is_transient_ai_error(exc) or truncated)
                     and stream_retry < policy_attempts - 1
                 )
+                if retry_stream:
+                    tool_calls.clear()
                 if not retry_stream:
                     raise
                 stream_retry += 1
