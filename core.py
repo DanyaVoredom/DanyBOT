@@ -392,6 +392,7 @@ SUB_ALIASES = {
     "prompt": ("prompt",),
     "settings": ("settings",),
     "lang": ("lang", "language"),
+    "memory": ("memory",),
 }
 
 _SUB_LOOKUP = {
@@ -435,6 +436,8 @@ def handle_commands(text) -> tuple[str, Any] | None:
         return ("lang", arg or None)
     if cmd == "effort":
         return ("effort", arg or None)
+    if cmd == "memory":
+        return ("memory", arg or None)
     return (cmd, None)
 
 
@@ -449,6 +452,7 @@ BOT_COMMANDS = {
     "tools": ("tools",),
     "prompt": ("prompt",),
     "lang": ("lang", "language"),
+    "memory": ("memory",),
     "compact": ("compact",),
 }
 
@@ -482,6 +486,8 @@ def handle_bot_commands(
         return ("model", arg or None)
     if cmd == "lang":
         return ("lang", arg or None)
+    if cmd == "memory":
+        return ("memory", arg or None)
     if cmd == "models":
         return ("models", None)
     if cmd == "start":
@@ -707,6 +713,7 @@ _MODE_KEYS = (
     "recent_reply_ids",
     "last_chat_activity",
     "seen_msg_keys",
+    "request_keys",
 )
 
 SAVER_ERRORS: tuple[type[BaseException], ...] = (
@@ -919,15 +926,114 @@ def _remember_key(target, key, limit: int) -> None:
         target.add(key)
         target_id = id(target)
         if len(target) == 1:
-            order: deque | None = deque([key])
+            order: deque = deque([key])
             _SET_ORDERS[target_id] = order
         else:
-            order = _SET_ORDERS.get(target_id)
-            if order is None:
-                order = deque()
-                _SET_ORDERS[target_id] = order
-            order.append(key)
+            existing = _SET_ORDERS.get(target_id)
+            if existing is None:
+                existing = deque()
+                _SET_ORDERS[target_id] = existing
+            existing.append(key)
     _evict_oldest(target, limit)
+
+
+def request_already_handled(store, chat_id, msg_id) -> bool:
+    key = (chat_id, msg_id)
+    if key in store.request_keys:
+        return True
+    _remember_key(store.request_keys, key, MAX_SEEN_MSG_KEYS)
+    return False
+
+
+MANUAL_MEMORY_MAX_BYTES = 200_000
+MANUAL_MEMORY_MAX_CHARS = 20_000
+MANUAL_MEMORY_PREVIEW = 1500
+MANUAL_MEMORY_EXTS = (".txt", ".md", ".markdown", ".json", ".csv")
+MANUAL_MEMORY_NAME_PREFIXES = ("memory", "память")
+_MANUAL_MEMORY_CMD_RE = re.compile(
+    r"(?i)(?:^|\s)(?:/memory|\.(?:db|ai)\s+memory)(?=\s|$)"
+)
+_MANUAL_MEMORY_CLEAR_WORDS = frozenset(
+    {"clear", "delete", "reset", "удалить", "очистить", "сброс", "сбросить"}
+)
+
+
+def manual_memory_scope(chat_id) -> str:
+    return f"manual_memory:{chat_id}"
+
+
+def load_manual_memory(chat_id) -> str:
+    return storage.load_blob(manual_memory_scope(chat_id)) or ""
+
+
+def save_manual_memory(chat_id, text) -> int:
+    cleaned = str(text or "").strip()[:MANUAL_MEMORY_MAX_CHARS]
+    if not cleaned:
+        return 0
+    if not storage.save_blob(manual_memory_scope(chat_id), cleaned):
+        return 0
+    return len(cleaned)
+
+
+def clear_manual_memory(chat_id) -> bool:
+    if not load_manual_memory(chat_id):
+        return False
+    return storage.delete_blob(manual_memory_scope(chat_id))
+
+
+def _manual_memory_base_name(file_name) -> str:
+    name = str(file_name or "").strip().lower()
+    for sep in ("/", "\\"):
+        if sep in name:
+            name = name.rsplit(sep, 1)[-1]
+    return name
+
+
+def is_manual_memory_command(text) -> bool:
+    return bool(_MANUAL_MEMORY_CMD_RE.search(str(text or "")))
+
+
+def is_manual_memory_file(file_name, caption) -> bool:
+    name = _manual_memory_base_name(file_name)
+    if name.endswith(MANUAL_MEMORY_EXTS) and name.split(".", 1)[0].startswith(
+        MANUAL_MEMORY_NAME_PREFIXES
+    ):
+        return True
+    return is_manual_memory_command(caption)
+
+
+async def import_manual_memory(chat_id, file_name, data, reply_fn) -> bool:
+    limit_kb = MANUAL_MEMORY_MAX_BYTES // 1000
+    if not data or len(data) > MANUAL_MEMORY_MAX_BYTES:
+        await reply_fn(l10n.t("memory_file_rejected", kb=limit_kb))
+        return False
+    stored = save_manual_memory(chat_id, data.decode("utf-8", errors="replace"))
+    if not stored:
+        await reply_fn(l10n.t("memory_file_rejected", kb=limit_kb))
+        return False
+    await reply_fn(
+        l10n.t(
+            "memory_saved",
+            name=_manual_memory_base_name(file_name) or "memory",
+            chars=stored,
+        )
+    )
+    return True
+
+
+async def manual_memory_reply(chat_id, arg, reply_fn) -> None:
+    if str(arg or "").strip().lower() in _MANUAL_MEMORY_CLEAR_WORDS:
+        cleared = clear_manual_memory(chat_id)
+        await reply_fn(l10n.t("memory_cleared") if cleared else l10n.t("memory_empty"))
+        return
+    text = load_manual_memory(chat_id)
+    if not text:
+        await reply_fn(l10n.t("memory_empty"))
+        return
+    preview = text[:MANUAL_MEMORY_PREVIEW]
+    if len(text) > len(preview):
+        preview += "…"
+    await reply_fn(l10n.t("memory_status", chars=len(text), preview=preview))
 
 
 async def safe_reply(event, text, attempts, recent_ids):
@@ -997,12 +1103,6 @@ async def fetch_replied_text(message):
         return reply_msg.message.strip()
     return None
 
-
-ERROR_NOTICE = l10n.t("error_notice")
-
-INTERRUPTED_NOTICE = l10n.t("interrupted_notice")
-
-EMPTY_ANSWER = l10n.t("empty_answer")
 
 TASK_RUNNING = "running"
 TASK_DONE = "done"
@@ -1243,6 +1343,11 @@ def is_own_cancellation() -> bool:
     return task is not None and task.cancelling() > 0
 
 
+CANCEL_NEW_REQUEST = "new_request"
+CANCEL_MODE_OFF = "mode_off"
+CANCEL_SHUTDOWN = "shutdown"
+
+
 async def _run_after(coro, previous):
     pending = {task for task in previous if not task.done()}
     while pending:
@@ -1254,6 +1359,7 @@ class SessionRegistry:
     def __init__(self):
         self._slots: dict[Any, dict[str, Any]] = {}
         self._draining: set[Any] = set()
+        self._reasons: dict[int, str] = {}
 
     def _live(self, chat_id) -> list[Any]:
         slot = self._slots.get(chat_id)
@@ -1267,6 +1373,7 @@ class SessionRegistry:
 
     def _drop(self, chat_id, task, coro) -> None:
         self._draining.discard(task)
+        self._reasons.pop(id(task), None)
         slot = self._slots.get(chat_id)
         if slot is not None:
             slot["scopes"].pop(id(task), None)
@@ -1295,7 +1402,7 @@ class SessionRegistry:
                 )
             task = asyncio.ensure_future(_run_after(coro, live))
         else:
-            self.cancel(chat_id, reason="новый запрос", logger=logger)
+            self.cancel(chat_id, reason=CANCEL_NEW_REQUEST, logger=logger)
             slot = None
             task = asyncio.ensure_future(coro)
         if slot is None:
@@ -1315,13 +1422,21 @@ class SessionRegistry:
             if task.done():
                 continue
             self._draining.add(task)
+            self._reasons[id(task)] = reason or ""
             task.cancel()
             stopped = True
         if stopped and logger is not None:
             logger.info("Прерван запрос в чате %s: %s", chat_id, reason or "причина")
         return stopped
 
-    def cancel_all(self, reason="остановка", logger=None) -> int:
+    def reason(self, task=None) -> str:
+        if task is None:
+            task = asyncio.current_task()
+        if task is None:
+            return ""
+        return self._reasons.get(id(task), "")
+
+    def cancel_all(self, reason=CANCEL_SHUTDOWN, logger=None) -> int:
         stopped = 0
         for chat_id in list(self._slots):
             if self.cancel(chat_id, reason=reason, logger=logger):
@@ -1585,6 +1700,7 @@ async def stream_answer(
     delivery=None,
     progress_fn=None,
     reasoning_effort=None,
+    cancel_reason_fn=None,
 ):
     import userbot as userbot_module
 
@@ -1644,13 +1760,24 @@ async def stream_answer(
             error = exc
         except asyncio.CancelledError:
             partial = "".join(state["answer_parts"])
+            reason = ""
+            if cancel_reason_fn is not None:
+                with contextlib.suppress(Exception):
+                    reason = cancel_reason_fn() or ""
+            notice = (
+                l10n.t("interrupted_notice")
+                if reason == CANCEL_NEW_REQUEST
+                else l10n.t("interrupted_stop_notice")
+            )
             text = _final_text(state, render, partial, None, prefix=prefix)
             if text.strip() in ("", "…", l10n.t("empty_answer")):
-                text = l10n.t("interrupted_notice")
+                text = notice
             else:
-                text = f"{text}\n\n{l10n.t('interrupted_notice')}"
+                text = f"{text}\n\n{notice}"
             if logger is not None:
-                logger.info("Ответ в чате %s прерван", chat_id)
+                logger.info(
+                    "Ответ в чате %s прерван (причина: %s)", chat_id, reason or "?"
+                )
             with contextlib.suppress(BaseException):
                 await asyncio.shield(deliver(text))
             raise

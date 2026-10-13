@@ -72,6 +72,7 @@ chat_history: dict[int, deque] = {}
 ctx_lock = asyncio.Lock()
 recent_reply_ids: set[tuple[int, int]] = set()
 seen_msg_keys: set[tuple[int, int]] = set()
+request_keys: set[tuple[int, int]] = set()
 last_chat_activity: dict[int, float] = {}
 
 STORE: core.ModeStore = core.ModeStore(globals())
@@ -132,6 +133,7 @@ def _menu_commands(lang: str | None = None) -> list[BotCommand]:
         BotCommand(command="clear", description=l10n.t("cmd_clear", lang)),
         BotCommand(command="settings", description=l10n.t("cmd_settings", lang)),
         BotCommand(command="lang", description=l10n.t("cmd_lang", lang)),
+        BotCommand(command="memory", description=l10n.t("cmd_memory", lang)),
     ]
 
 
@@ -211,6 +213,14 @@ class BotMessage:
         return self._message.text
 
     @property
+    def caption(self) -> str:
+        return self._message.caption or ""
+
+    @property
+    def document(self):
+        return self._message.document
+
+    @property
     def out(self) -> bool:
         return False
 
@@ -229,6 +239,29 @@ class BotMessage:
     @property
     def business_connection_id(self):
         return getattr(self._message, "business_connection_id", None)
+
+    async def download_document(self) -> bytes | None:
+        document = self._message.document
+        if document is None:
+            return None
+        try:
+            buffer = await _tg_call(self._message.bot.download(document))
+        except (
+            TelegramAPIError,
+            TelegramNetworkError,
+            RPCError,
+            OSError,
+            ValueError,
+            TypeError,
+        ):
+            return None
+        if buffer is None:
+            return None
+        try:
+            return buffer.read()
+        finally:
+            with contextlib.suppress(Exception):
+                buffer.close()
 
     async def get_reply_message(self):
         replied = self._message.reply_to_message
@@ -432,7 +465,6 @@ def build_dispatcher() -> Dispatcher:
         dispatcher.inline_query.register(on_inline)
     if userbot.BUSINESS_MODE:
         dispatcher.business_message.register(on_message)
-        dispatcher.edited_business_message.register(on_message)
         dispatcher.business_connection.register(on_business_connection)
     return dispatcher
 
@@ -606,21 +638,39 @@ async def handler(event: Any):
 
 async def _handler_impl(event: Any):
     message = event.message
-    if not message or not message.message:
+    if not message:
         return
 
-    text = message.message
     msg_id = message.id
     chat_id = event.chat_id
     if chat_id is None:
         return
     sender_id = event.sender_id
-    is_self = bool(message.out)
+    is_private = event.is_private
 
     if (chat_id, msg_id) in recent_reply_ids:
         return
 
-    is_private = event.is_private
+    document = message.document
+    if document is not None:
+        if is_private and core.is_manual_memory_file(
+            getattr(document, "file_name", "") or "", message.caption
+        ):
+            data = await message.download_document()
+            await core.import_manual_memory(
+                chat_id,
+                getattr(document, "file_name", "") or "",
+                data,
+                lambda msg: safe_reply(event, msg),
+            )
+        return
+
+    if not message.message:
+        return
+
+    text = message.message
+    is_self = bool(message.out)
+
     if is_private and await _sender_is_bot(event):
         return
     triggered = NO_TEXT_TRIGGER
@@ -691,7 +741,7 @@ async def _handler_impl(event: Any):
                 ),
             )
             return
-        SESSIONS.cancel(chat_id, reason="кодер выключен", logger=logger)
+        SESSIONS.cancel(chat_id, reason=core.CANCEL_MODE_OFF, logger=logger)
         await safe_reply(event, l10n.t("autonomous_off_msg"))
         return
 
@@ -761,6 +811,15 @@ async def _handler_impl(event: Any):
         await safe_reply(event, l10n.t("compact_done", count=len(snapshot)))
         return
 
+    if command and command[0] == "memory":
+        if not is_private:
+            return
+        arg = command[1] if len(command) > 1 else None
+        await core.manual_memory_reply(
+            chat_id, arg, lambda msg: safe_reply(event, msg)
+        )
+        return
+
     if command and command[0] in core.VISIBILITY_COMMANDS:
         if sender_id not in userbot.OWNER_IDS:
             await safe_reply(event, l10n.t("toggle_owner_only"))
@@ -827,6 +886,12 @@ async def _handler_impl(event: Any):
         or reply_to_bot
         or (is_private and not is_self)
     ):
+        return
+
+    if core.request_already_handled(STORE, chat_id, msg_id):
+        logger.info(
+            "Бот: повторный апдейт сообщения %s в чате %s, пропускаю", msg_id, chat_id
+        )
         return
 
     if (
@@ -949,6 +1014,7 @@ async def _handler_impl(event: Any):
                 delivery=delivery,
                 progress_fn=on_progress,
                 reasoning_effort=_reasoning_effort_for(chat_id),
+                cancel_reason_fn=SESSIONS.reason,
             )
         except asyncio.CancelledError:
             TASKS.finish(
@@ -1231,7 +1297,7 @@ async def _callback_handler_impl(event: Any):
         await _toggle(chat_id, autonomous_chats)
         save_state()
         if chat_id not in autonomous_chats:
-            SESSIONS.cancel(chat_id, reason="кодер выключен", logger=logger)
+            SESSIONS.cancel(chat_id, reason=core.CANCEL_MODE_OFF, logger=logger)
         await userbot.refresh_contract()
     elif action == "clear":
         limit = core.history_limit(
@@ -1467,7 +1533,7 @@ async def start_bot():
 
 
 async def disconnect_quietly(timeout=10):
-    SESSIONS.cancel_all(reason="остановка", logger=logger)
+    SESSIONS.cancel_all(reason=core.CANCEL_SHUTDOWN, logger=logger)
     await SESSIONS.drain(timeout)
     with contextlib.suppress(Exception):
         await HISTORY_SAVER.flush()

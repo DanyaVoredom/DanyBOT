@@ -128,7 +128,8 @@ _T = {
         "/help /start - help\n"
         "/clear - clear context\n"
         "/settings - settings\n"
-        "/lang - change language\n\n"
+        "/lang - change language\n"
+        "/memory - memory file\n\n"
         "Model, reasoning, tools, agent mode and system prompt are in /settings.\n\n"
         "Also works: @mention, reply to bot."
     ),
@@ -137,6 +138,7 @@ _T = {
     "cmd_settings": "Settings",
     "cmd_task": "Task log",
     "cmd_lang": "Language",
+    "cmd_memory": "Memory file",
     "settings_title": "Settings",
     "model_label": "Model",
     "reasoning_label": "Reasoning",
@@ -204,6 +206,13 @@ _T = {
     "autonomous_mode_status": "Autonomous agent: {state}",
     "error_notice": "DanyAPI request error.",
     "interrupted_notice": "Request interrupted.",
+    "interrupted_stop_notice": "Request stopped.",
+    "manual_memory_header": "User memory (uploaded manually):",
+    "memory_saved": "Memory saved from {name} ({chars} chars).",
+    "memory_empty": "No memory set. Send a text memory file.",
+    "memory_cleared": "Memory cleared.",
+    "memory_status": "Memory: {chars} chars.\n\n{preview}",
+    "memory_file_rejected": "File rejected: send a text file up to {kb} KB.",
     "empty_answer": "(empty answer)",
     "quote_header": "Replied message:\n{quoted}\n\nRequest: ",
     "task_running": "Running",
@@ -274,6 +283,7 @@ _T = {
     "trigger_tools_cmd": ".db tools on/off - show tool calls",
     "trigger_prompt_cmd": ".db prompt - system prompt, owner only",
     "trigger_settings_cmd": ".db settings - settings, owner only",
+    "trigger_memory_cmd": ".db memory - memory file status/clear",
     "trigger_help_alias": ".db help - this help",
     "sanitizer_error": "[output hidden: sanitizer error]",
     "sanitizer_empty": "[output hidden: empty sanitizer response]",
@@ -297,7 +307,8 @@ _RU = {
         "/help /start - справка\n"
         "/clear - очистить контекст\n"
         "/settings - настройки\n"
-        "/lang - сменить язык\n\n"
+        "/lang - сменить язык\n"
+        "/memory - файл памяти\n\n"
         "Модель, рассуждения, инструменты, автономный агент и системный промпт - в меню /settings.\n\n"
         "Также работает: @упоминание, реплай боту."
     ),
@@ -306,6 +317,7 @@ _RU = {
     "cmd_settings": "Настройки",
     "cmd_task": "Журнал задач",
     "cmd_lang": "Язык",
+    "cmd_memory": "Файл памяти",
     "settings_title": "Настройки",
     "model_label": "Модель",
     "reasoning_label": "Рассуждения",
@@ -373,6 +385,13 @@ _RU = {
     "autonomous_mode_status": "Автономный агент: {state}",
     "error_notice": "Ошибка при обращении к DanyAPI.",
     "interrupted_notice": "Запрос прерван новым сообщением.",
+    "interrupted_stop_notice": "Запрос остановлен.",
+    "manual_memory_header": "Память пользователя (загружена вручную):",
+    "memory_saved": "Память сохранена из файла {name} ({chars} символов).",
+    "memory_empty": "Память не задана. Отправь текстовый файл памяти.",
+    "memory_cleared": "Память очищена.",
+    "memory_status": "Память: {chars} символов.\n\n{preview}",
+    "memory_file_rejected": "Файл не принят: нужен текстовый файл до {kb} КБ.",
     "empty_answer": "(пустой ответ)",
     "quote_header": "Сообщение, на которое ответили:\n{quoted}\n\nЗапрос: ",
     "task_running": "В работе",
@@ -443,6 +462,7 @@ _RU = {
     "trigger_tools_cmd": ".db tools on/off - показ вызовов инструментов",
     "trigger_prompt_cmd": ".db prompt - системный промпт, только владелец",
     "trigger_settings_cmd": ".db settings - настройки, только владелец",
+    "trigger_memory_cmd": ".db memory - статус/очистка файла памяти",
     "trigger_help_alias": ".db help - эта справка",
     "sanitizer_error": "[вывод скрыт: ошибка санитайзера]",
     "sanitizer_empty": "[вывод скрыт: пустой ответ санитайзера]",
@@ -466,7 +486,8 @@ _UK = {
         "/help /start - довідка\n"
         "/clear - очистити контекст\n"
         "/settings - налаштування\n"
-        "/lang - змінити мову\n\n"
+        "/lang - змінити мову\n"
+        "/memory - файл пам'яті\n\n"
         "Модель, міркування, інструменти, автономний агент та системний промпт - у меню /settings.\n\n"
         "Також працює: @згадка, відповідь боту."
     ),
@@ -474,6 +495,8 @@ _UK = {
     "cmd_clear": "Очистити контекст",
     "cmd_settings": "Налаштування",
     "cmd_task": "Журнал завдань",
+    "cmd_lang": "Мова",
+    "cmd_memory": "Файл пам'яті",
     "settings_title": "Налаштування",
     "model_label": "Модель",
     "reasoning_label": "Міркування",
@@ -521,6 +544,13 @@ _UK = {
     "autonomous_mode_status": "Автономний агент: {state}",
     "error_notice": "Помилка звернення до DanyAPI.",
     "interrupted_notice": "Запит перервано новим повідомленням.",
+    "interrupted_stop_notice": "Запит зупинено.",
+    "manual_memory_header": "Пам'ять користувача (завантажена вручну):",
+    "memory_saved": "Пам'ять збережено з файлу {name} ({chars} символів).",
+    "memory_empty": "Пам'ять не задано. Надішли текстовий файл пам'яті.",
+    "memory_cleared": "Пам'ять очищено.",
+    "memory_status": "Пам'ять: {chars} символів.\n\n{preview}",
+    "memory_file_rejected": "Файл не прийнято: потрібен текстовий файл до {kb} КБ.",
     "empty_answer": "(порожня відповідь)",
     "quote_header": "Повідомлення, на яке відповіли:\n{quoted}\n\nЗапит: ",
     "task_running": "В роботі",
@@ -572,6 +602,7 @@ _UK = {
     "trigger_tools_cmd": ".db tools on/off - показ викликів інструментів",
     "trigger_prompt_cmd": ".db prompt - системний промпт, лише власник",
     "trigger_settings_cmd": ".db settings - налаштування, лише власник",
+    "trigger_memory_cmd": ".db memory - статус/очищення файлу пам'яті",
     "trigger_help_alias": ".db help - ця довідка",
     "sanitizer_error": "[вивід приховано: помилка санітайзера]",
     "sanitizer_empty": "[вивід приховано: порожня відповідь санітайзера]",
@@ -595,7 +626,8 @@ _ES = {
         "/help /start - ayuda\n"
         "/clear - limpiar contexto\n"
         "/settings - ajustes\n"
-        "/lang - cambiar idioma\n\n"
+        "/lang - cambiar idioma\n"
+        "/memory - archivo de memoria\n\n"
         "Modelo, razonamiento, herramientas, modo agente y prompt del sistema - en menu /settings.\n\n"
         "Tambien funciona: @mencion, responder al bot."
     ),
@@ -603,6 +635,8 @@ _ES = {
     "cmd_clear": "Limpiar contexto",
     "cmd_settings": "Ajustes",
     "cmd_task": "Registro de tareas",
+    "cmd_lang": "Idioma",
+    "cmd_memory": "Archivo de memoria",
     "settings_title": "Ajustes",
     "model_label": "Modelo",
     "reasoning_label": "Razonamiento",
@@ -650,6 +684,13 @@ _ES = {
     "autonomous_mode_status": "Agente autonomo: {state}",
     "error_notice": "Error al contactar DanyAPI.",
     "interrupted_notice": "Solicitud interrumpida.",
+    "interrupted_stop_notice": "Solicitud detenida.",
+    "manual_memory_header": "Memoria del usuario (cargada manualmente):",
+    "memory_saved": "Memoria guardada desde {name} ({chars} caracteres).",
+    "memory_empty": "Memoria no definida. Envia un archivo de texto.",
+    "memory_cleared": "Memoria borrada.",
+    "memory_status": "Memoria: {chars} caracteres.\n\n{preview}",
+    "memory_file_rejected": "Archivo rechazado: envia un archivo de texto de hasta {kb} KB.",
     "empty_answer": "(respuesta vacia)",
     "quote_header": "Mensaje respondido:\n{quoted}\n\nSolicitud: ",
     "task_running": "En progreso",
@@ -701,6 +742,7 @@ _ES = {
     "trigger_tools_cmd": ".db tools on/off - mostrar llamadas",
     "trigger_prompt_cmd": ".db prompt - prompt del sistema, solo dueno",
     "trigger_settings_cmd": ".db settings - ajustes, solo dueno",
+    "trigger_memory_cmd": ".db memory - estado/borrar memoria",
     "trigger_help_alias": ".db help - esta ayuda",
     "sanitizer_error": "[salida oculta: error del sanitizador]",
     "sanitizer_empty": "[salida oculta: respuesta vacia del sanitizador]",
@@ -724,7 +766,8 @@ _DE = {
         "/help /start - Hilfe\n"
         "/clear - Kontext loeschen\n"
         "/settings - Einstellungen\n"
-        "/lang - Sprache aendern\n\n"
+        "/lang - Sprache aendern\n"
+        "/memory - Speicherdatei\n\n"
         "Modell, Reasoning, Tools, Agenten-Modus und System-Prompt - im /settings Menue.\n\n"
         "Funktioniert auch: @Erwaehnung, auf Bot antworten."
     ),
@@ -732,6 +775,8 @@ _DE = {
     "cmd_clear": "Kontext loeschen",
     "cmd_settings": "Einstellungen",
     "cmd_task": "Aufgabenprotokoll",
+    "cmd_lang": "Sprache",
+    "cmd_memory": "Speicherdatei",
     "settings_title": "Einstellungen",
     "model_label": "Modell",
     "reasoning_label": "Reasoning",
@@ -779,6 +824,13 @@ _DE = {
     "autonomous_mode_status": "Autonomer Agent: {state}",
     "error_notice": "Fehler bei DanyAPI-Anfrage.",
     "interrupted_notice": "Anfrage unterbrochen.",
+    "interrupted_stop_notice": "Anfrage gestoppt.",
+    "manual_memory_header": "Benutzerspeicher (manuell hochgeladen):",
+    "memory_saved": "Speicher aus {name} gespeichert ({chars} Zeichen).",
+    "memory_empty": "Kein Speicher gesetzt. Sende eine Textdatei.",
+    "memory_cleared": "Speicher geloescht.",
+    "memory_status": "Speicher: {chars} Zeichen.\n\n{preview}",
+    "memory_file_rejected": "Datei abgelehnt: Textdatei bis {kb} KB noetig.",
     "empty_answer": "(leere Antwort)",
     "quote_header": "Beantwortete Nachricht:\n{quoted}\n\nAnfrage: ",
     "task_running": "Laeuft",
@@ -830,6 +882,7 @@ _DE = {
     "trigger_tools_cmd": ".db tools on/off - Tool-Aufrufe zeigen",
     "trigger_prompt_cmd": ".db prompt - System-Prompt, nur Besitzer",
     "trigger_settings_cmd": ".db settings - Einstellungen, nur Besitzer",
+    "trigger_memory_cmd": ".db memory - Speicherstatus/loeschen",
     "trigger_help_alias": ".db help - diese Hilfe",
     "sanitizer_error": "[Ausgabe versteckt: Sanitizer-Fehler]",
     "sanitizer_empty": "[Ausgabe versteckt: leere Sanitizer-Antwort]",
@@ -853,7 +906,8 @@ _FR = {
         "/help /start - aide\n"
         "/clear - effacer le contexte\n"
         "/settings - parametres\n"
-        "/lang - changer la langue\n\n"
+        "/lang - changer la langue\n"
+        "/memory - fichier memoire\n\n"
         "Modele, raisonnement, outils, mode agent et prompt systeme - dans le menu /settings.\n\n"
         "Fonctionne aussi: @mention, repondre au bot."
     ),
@@ -861,6 +915,8 @@ _FR = {
     "cmd_clear": "Effacer le contexte",
     "cmd_settings": "Parametres",
     "cmd_task": "Journal des taches",
+    "cmd_lang": "Langue",
+    "cmd_memory": "Fichier memoire",
     "settings_title": "Parametres",
     "model_label": "Modele",
     "reasoning_label": "Raisonnement",
@@ -908,6 +964,13 @@ _FR = {
     "autonomous_mode_status": "Agent autonome: {state}",
     "error_notice": "Erreur de requete DanyAPI.",
     "interrupted_notice": "Requete interrompue.",
+    "interrupted_stop_notice": "Requete arretee.",
+    "manual_memory_header": "Memoire utilisateur (chargee manuellement):",
+    "memory_saved": "Memoire enregistree depuis {name} ({chars} caracteres).",
+    "memory_empty": "Memoire non definie. Envoie un fichier texte.",
+    "memory_cleared": "Memoire effacee.",
+    "memory_status": "Memoire: {chars} caracteres.\n\n{preview}",
+    "memory_file_rejected": "Fichier refuse: envoie un fichier texte jusqu'a {kb} Ko.",
     "empty_answer": "(reponse vide)",
     "quote_header": "Message repondu:\n{quoted}\n\nRequete: ",
     "task_running": "En cours",
@@ -959,6 +1022,7 @@ _FR = {
     "trigger_tools_cmd": ".db tools on/off - afficher les appels",
     "trigger_prompt_cmd": ".db prompt - prompt systeme, proprietaire uniquement",
     "trigger_settings_cmd": ".db settings - parametres, proprietaire uniquement",
+    "trigger_memory_cmd": ".db memory - etat/effacer memoire",
     "trigger_help_alias": ".db help - cette aide",
     "sanitizer_error": "[sortie masquee: erreur du sanitiseur]",
     "sanitizer_empty": "[sortie masquee: reponse vide du sanitiseur]",
@@ -982,7 +1046,8 @@ _IT = {
         "/help /start - aiuto\n"
         "/clear - cancella contesto\n"
         "/settings - impostazioni\n"
-        "/lang - cambia lingua\n\n"
+        "/lang - cambia lingua\n"
+        "/memory - file memoria\n\n"
         "Modello, ragionamento, strumenti, modalita agente e prompt di sistema - nel menu /settings.\n\n"
         "Funziona anche: @menzione, rispondi al bot."
     ),
@@ -990,6 +1055,8 @@ _IT = {
     "cmd_clear": "Cancella contesto",
     "cmd_settings": "Impostazioni",
     "cmd_task": "Registro attivita",
+    "cmd_lang": "Lingua",
+    "cmd_memory": "File memoria",
     "settings_title": "Impostazioni",
     "model_label": "Modello",
     "reasoning_label": "Ragionamento",
@@ -1037,6 +1104,13 @@ _IT = {
     "autonomous_mode_status": "Agente autonomo: {state}",
     "error_notice": "Errore richiesta DanyAPI.",
     "interrupted_notice": "Richiesta interrotta.",
+    "interrupted_stop_notice": "Richiesta fermata.",
+    "manual_memory_header": "Memoria utente (caricata manualmente):",
+    "memory_saved": "Memoria salvata da {name} ({chars} caratteri).",
+    "memory_empty": "Memoria non impostata. Invia un file di testo.",
+    "memory_cleared": "Memoria cancellata.",
+    "memory_status": "Memoria: {chars} caratteri.\n\n{preview}",
+    "memory_file_rejected": "File rifiutato: serve un file di testo fino a {kb} KB.",
     "empty_answer": "(risposta vuota)",
     "quote_header": "Messaggio risposto:\n{quoted}\n\nRichiesta: ",
     "task_running": "In corso",
@@ -1088,6 +1162,7 @@ _IT = {
     "trigger_tools_cmd": ".db tools on/off - mostra chiamate",
     "trigger_prompt_cmd": ".db prompt - prompt di sistema, solo proprietario",
     "trigger_settings_cmd": ".db settings - impostazioni, solo proprietario",
+    "trigger_memory_cmd": ".db memory - stato/cancella memoria",
     "trigger_help_alias": ".db help - questo aiuto",
     "sanitizer_error": "[output nascosto: errore sanitizer]",
     "sanitizer_empty": "[output nascosto: risposta vuota sanitizer]",
@@ -1111,7 +1186,8 @@ _PT = {
         "/help /start - ajuda\n"
         "/clear - limpar contexto\n"
         "/settings - configuracoes\n"
-        "/lang - mudar idioma\n\n"
+        "/lang - mudar idioma\n"
+        "/memory - arquivo de memoria\n\n"
         "Modelo, raciocinio, ferramentas, modo agente e prompt do sistema - no menu /settings.\n\n"
         "Tambem funciona: @mencao, responder ao bot."
     ),
@@ -1119,6 +1195,8 @@ _PT = {
     "cmd_clear": "Limpar contexto",
     "cmd_settings": "Configuracoes",
     "cmd_task": "Registro de tarefas",
+    "cmd_lang": "Idioma",
+    "cmd_memory": "Arquivo de memoria",
     "settings_title": "Configuracoes",
     "model_label": "Modelo",
     "reasoning_label": "Raciocinio",
@@ -1166,6 +1244,13 @@ _PT = {
     "autonomous_mode_status": "Agente autonomo: {state}",
     "error_notice": "Erro na requisicao DanyAPI.",
     "interrupted_notice": "Requisicao interrompida.",
+    "interrupted_stop_notice": "Requisicao parada.",
+    "manual_memory_header": "Memoria do usuario (carregada manualmente):",
+    "memory_saved": "Memoria salva de {name} ({chars} caracteres).",
+    "memory_empty": "Memoria nao definida. Envie um arquivo de texto.",
+    "memory_cleared": "Memoria limpa.",
+    "memory_status": "Memoria: {chars} caracteres.\n\n{preview}",
+    "memory_file_rejected": "Arquivo rejeitado: envie um arquivo de texto ate {kb} KB.",
     "empty_answer": "(resposta vazia)",
     "quote_header": "Mensagem respondida:\n{quoted}\n\nRequisicao: ",
     "task_running": "Em andamento",
@@ -1217,6 +1302,7 @@ _PT = {
     "trigger_tools_cmd": ".db tools on/off - mostrar chamadas",
     "trigger_prompt_cmd": ".db prompt - prompt do sistema, apenas proprietario",
     "trigger_settings_cmd": ".db settings - configuracoes, apenas proprietario",
+    "trigger_memory_cmd": ".db memory - status/limpar memoria",
     "trigger_help_alias": ".db help - esta ajuda",
     "sanitizer_error": "[saida oculta: erro do sanitizador]",
     "sanitizer_empty": "[saida oculta: resposta vazia do sanitizador]",
@@ -1240,7 +1326,8 @@ _PL = {
         "/help /start - pomoc\n"
         "/clear - wyczysc kontekst\n"
         "/settings - ustawienia\n"
-        "/lang - zmien jezyk\n\n"
+        "/lang - zmien jezyk\n"
+        "/memory - plik pamieci\n\n"
         "Model, rozumowanie, narzedzia, tryb agent i prompt systemu - w menu /settings.\n\n"
         "Dziala tez: @wzmianka, odpowiedz botowi."
     ),
@@ -1248,6 +1335,8 @@ _PL = {
     "cmd_clear": "Wyczysc kontekst",
     "cmd_settings": "Ustawienia",
     "cmd_task": "Dziennik zadan",
+    "cmd_lang": "Jezyk",
+    "cmd_memory": "Plik pamieci",
     "settings_title": "Ustawienia",
     "model_label": "Model",
     "reasoning_label": "Rozumowanie",
@@ -1295,6 +1384,13 @@ _PL = {
     "autonomous_mode_status": "Autonomiczny agent: {state}",
     "error_notice": "Blad zadania DanyAPI.",
     "interrupted_notice": "Zadanie przerwane.",
+    "interrupted_stop_notice": "Zadanie zatrzymane.",
+    "manual_memory_header": "Pamiec uzytkownika (wgrana recznie):",
+    "memory_saved": "Pamiec zapisana z {name} ({chars} znakow).",
+    "memory_empty": "Pamiec nie ustawiona. Wyslij plik tekstowy.",
+    "memory_cleared": "Pamiec wyczyszczona.",
+    "memory_status": "Pamiec: {chars} znakow.\n\n{preview}",
+    "memory_file_rejected": "Plik odrzucony: potrzebny plik tekstowy do {kb} KB.",
     "empty_answer": "(pusta odpowiedz)",
     "quote_header": "Odpowiedziana wiadomosc:\n{quoted}\n\nZadanie: ",
     "task_running": "W toku",
@@ -1346,6 +1442,7 @@ _PL = {
     "trigger_tools_cmd": ".db tools on/off - pokaz wywolania",
     "trigger_prompt_cmd": ".db prompt - prompt systemu, tylko wlasciciel",
     "trigger_settings_cmd": ".db settings - ustawienia, tylko wlasciciel",
+    "trigger_memory_cmd": ".db memory - status/wyczysc pamiec",
     "trigger_help_alias": ".db help - ta pomoc",
     "sanitizer_error": "[wyjscie ukryte: blad sanityzera]",
     "sanitizer_empty": "[wyjscie ukryte: pusta odpowiedz sanityzera]",
@@ -1369,7 +1466,8 @@ _TR = {
         "/help /start - yardim\n"
         "/clear - baglami temizle\n"
         "/settings - ayarlar\n"
-        "/lang - dil degistir\n\n"
+        "/lang - dil degistir\n"
+        "/memory - bellek dosyasi\n\n"
         "Model, akil yurutme, araclar, agent modu ve sistem promptu - /settings menusunde.\n\n"
         "Ayrica calisir: @bahset, bota yanitla."
     ),
@@ -1377,6 +1475,8 @@ _TR = {
     "cmd_clear": "Baglami temizle",
     "cmd_settings": "Ayarlar",
     "cmd_task": "Gorev gunlugu",
+    "cmd_lang": "Dil",
+    "cmd_memory": "Bellek dosyasi",
     "settings_title": "Ayarlar",
     "model_label": "Model",
     "reasoning_label": "Akil yurutme",
@@ -1424,6 +1524,13 @@ _TR = {
     "autonomous_mode_status": "Otonom agent: {state}",
     "error_notice": "DanyAPI istek hatasi.",
     "interrupted_notice": "Istek kesildi.",
+    "interrupted_stop_notice": "Istek durduruldu.",
+    "manual_memory_header": "Kullanici bellegi (elle yuklendi):",
+    "memory_saved": "Bellek {name} dosyasindan kaydedildi ({chars} karakter).",
+    "memory_empty": "Bellek ayarli degil. Bir metin dosyasi gonder.",
+    "memory_cleared": "Bellek temizlendi.",
+    "memory_status": "Bellek: {chars} karakter.\n\n{preview}",
+    "memory_file_rejected": "Dosya reddedildi: {kb} KB'a kadar metin dosyasi gerekli.",
     "empty_answer": "(bos yanit)",
     "quote_header": "Yanitlanan mesaj:\n{quoted}\n\nIstek: ",
     "task_running": "Devam ediyor",
@@ -1475,6 +1582,7 @@ _TR = {
     "trigger_tools_cmd": ".db tools on/off - arac cagrilari goster",
     "trigger_prompt_cmd": ".db prompt - sistem promptu, sadece sahip",
     "trigger_settings_cmd": ".db settings - ayarlar, sadece sahip",
+    "trigger_memory_cmd": ".db memory - durum/temizle",
     "trigger_help_alias": ".db help - bu yardim",
     "sanitizer_error": "[cikti gizli: sanitizer hatasi]",
     "sanitizer_empty": "[cikti gizli: bos sanitizer yaniti]",

@@ -8,6 +8,7 @@ DanyBOT is a Telegram assistant that runs as a Telegram userbot, a regular Teleg
 - OpenAI-compatible API configuration, including DanyAPI and DeepSeek models
 - Streaming responses, per-chat model and reasoning settings, and Russian/English localization
 - Optional tools for web lookup, file operations, shell commands, memory, and subagents
+- Manual memory: send a text or JSON memory file in a private chat and it is injected into the system prompt
 - Proxy support and configurable Telegram data center selection
 - SQLite-backed state and history
 - Environment-based configuration
@@ -36,7 +37,7 @@ cp .env.example .env
 
 On Windows, use `Copy-Item .env.example .env` instead of `cp`.
 
-Set at least `API_ID`, `API_HASH`, `DANYAPI_URL`, `DANYAPI_MODEL`, and `DANYAPI_KEY` in `.env`. Set `SESSION_NAME` to a desired session filename. Configure `BOT_TOKEN` if `ENABLE_BOT=1`, and set `OWNER_IDS` to the Telegram user IDs that may use owner-only commands and coder tools. Keep `.env` and generated session files private.
+Set at least `API_ID`, `API_HASH`, `DANYAPI_URL`, `DANYAPI_MODEL`, and `DANYAPI_KEY` in `.env`. Set `SESSION_NAME` to a desired session filename. Configure `BOT_TOKEN` if `ENABLE_BOT=1`, and set `OWNER_IDS` to the Telegram user IDs that may use owner-only commands and autonomous tools. Keep `.env` and generated session files private.
 
 Start the application with:
 
@@ -63,14 +64,16 @@ Useful settings:
 | `OWNER_IDS` | Comma-separated Telegram owner IDs |
 | `PROXY_ENABLED` | Enable proxy configuration |
 | `PROXY_TYPE`, `PROXY_HOST`, `PROXY_PORT` | Proxy connection settings |
-| `CODER_ROOT` | Default working directory for coder tools |
+| `AUTONOMOUS_ROOT` | Default working directory for autonomous tools |
 | `CONTRACT_ENABLED`, `CONTRACT_URL` | Load optional agent instructions |
 
 ## Commands
 
-The bot provides `/help` and `/settings`. Owners can use commands for model selection, history management, tool visibility, reasoning settings, and coder mode. Userbot message triggers and available commands are configurable through the application prompts and environment settings.
+The bot provides `/help` and `/settings`. Owners can use commands for model selection, history management, tool visibility, reasoning settings, and autonomous mode. Userbot message triggers and available commands are configurable through the application prompts and environment settings.
 
-Coder mode exposes powerful local tools, including shell and file operations. Enable it only for trusted owners and configure `CODER_ROOT` for the intended working directory.
+`/memory` (or `.db memory` in userbot mode) shows or clears the manual memory of the chat. To import manual memory, send a text file (`.txt`, `.md`, `.json`, `.csv`) named `memory.*` or attach any text file with a caption containing `/memory` or `.db memory`. The stored memory is added to the system prompt for that chat.
+
+Autonomous mode exposes powerful local tools, including shell and file operations. Enable it only for trusted owners and configure `AUTONOMOUS_ROOT` for the intended working directory.
 
 ## License
 

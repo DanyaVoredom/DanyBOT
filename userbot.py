@@ -114,8 +114,7 @@ AUTONOMOUS_SYSTEM_PROMPT = _env_str(
     "AUTONOMOUS_SYSTEM_PROMPT",
     "Ты - DanyBOT в режиме автономного ИИ-агента и работаешь самостоятельно. "
     "Доступны инструменты read_file, write_file, edit_file, list_dir, "
-    "search_files, execute_script, run_shell, upload_files, web_search, "
-    "fetch_url, get_time, "
+    "search_files, execute_script, run_shell, upload_files, "
     "memory_remember, memory_recall, memory_forget, memory_list, "
     "run_subagent. "
     "Правила цикла: задача считается выполненной только когда ты реально всё "
@@ -215,6 +214,7 @@ chat_history: dict[int, deque] = {}
 ctx_lock = asyncio.Lock()
 recent_reply_ids: set[tuple[int, int]] = set()
 seen_msg_keys: set[tuple[int, int]] = set()
+request_keys: set[tuple[int, int]] = set()
 last_chat_activity: dict[int, float] = {}
 START_TIME = time.monotonic()
 last_human_activity: list[float] = [START_TIME]
@@ -467,6 +467,9 @@ def system_for(chat_id, mode="userbot", with_contract=False):
     parts = [base]
     if EXTRA_SYSTEM:
         parts.append(EXTRA_SYSTEM)
+    manual = core.load_manual_memory(chat_id)
+    if manual:
+        parts.append(f"{l10n.t('manual_memory_header')}\n{manual}")
     if with_contract and mode == "autonomous":
         contract = load_contract()
         if contract:
@@ -1083,6 +1086,7 @@ def get_help_text() -> str:
             l10n.t("trigger_tools_cmd"),
             l10n.t("trigger_prompt_cmd"),
             l10n.t("trigger_settings_cmd"),
+            l10n.t("trigger_memory_cmd"),
             l10n.t("trigger_help_alias"),
         ]
     )
@@ -1215,6 +1219,24 @@ async def _handler_impl(event: Any):
     triggered = bool(TRIGGER_RE.search(text))
     now = time.monotonic()
 
+    document = getattr(message, "document", None)
+    if document is not None and is_private:
+        file_name = getattr(document, "file_name", "") or ""
+        if core.is_manual_memory_file(file_name, text) and (
+            not is_self or core.is_manual_memory_command(text)
+        ):
+            size = getattr(document, "size", 0) or 0
+            data = None
+            if not size or size <= core.MANUAL_MEMORY_MAX_BYTES:
+                try:
+                    data = await message.download_media(file=bytes)
+                except (RPCError, OSError, TimeoutError, ValueError) as exc:
+                    logger.warning("Не удалось скачать файл памяти: %r", exc)
+            await core.import_manual_memory(
+                chat_id, file_name, data, lambda msg: safe_reply(event, msg)
+            )
+            return
+
     try:
         command = handle_commands(text)
     except (KeyError, IndexError, TypeError, AttributeError, ValueError):
@@ -1303,6 +1325,15 @@ async def _handler_impl(event: Any):
         await safe_reply(event, l10n.t("effort_set", effort=value))
         return
 
+    if command and command[0] == "memory":
+        if not is_private:
+            return
+        arg = command[1] if len(command) > 1 else None
+        await core.manual_memory_reply(
+            chat_id, arg, lambda msg: safe_reply(event, msg)
+        )
+        return
+
     if command:
         if command[0] in core.OWNER_COMMANDS and sender_id not in OWNER_IDS:
             await safe_reply(event, l10n.t("command_owner_only"))
@@ -1356,6 +1387,12 @@ async def _handler_impl(event: Any):
         return
 
     if not triggered:
+        return
+
+    if core.request_already_handled(STORE, chat_id, msg_id):
+        logger.info(
+            "Повторный апдейт сообщения %s в чате %s, пропускаю", msg_id, chat_id
+        )
         return
 
     image_url = await build_image_content(event)
@@ -1462,6 +1499,7 @@ async def _handler_impl(event: Any):
                 delivery=delivery,
                 progress_fn=on_progress,
                 reasoning_effort=reasoning_effort_for(chat_id),
+                cancel_reason_fn=SESSIONS.reason,
             )
         except asyncio.CancelledError:
             TASKS.finish(
@@ -1509,7 +1547,7 @@ async def _handler_impl(event: Any):
 
 
 async def disconnect_quietly(timeout=10):
-    SESSIONS.cancel_all(reason="остановка", logger=logger)
+    SESSIONS.cancel_all(reason=core.CANCEL_SHUTDOWN, logger=logger)
     await SESSIONS.drain(timeout)
     with contextlib.suppress(Exception):
         await HISTORY_SAVER.flush()
