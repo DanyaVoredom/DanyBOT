@@ -222,7 +222,9 @@ async def run_subagent(
     ]
     content = ""
     round_index = 0
-    while rounds_limit is None or round_index < rounds_limit:
+    if rounds_limit is None:
+        rounds_limit = MAX_ROUNDS
+    while round_index < rounds_limit:
         round_index += 1
         result["rounds"] = round_index
         async def _call(history):
