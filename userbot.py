@@ -286,7 +286,7 @@ CONTRACT_ENABLED = _env_bool("CONTRACT_ENABLED", True)
 CONTRACT_FILES = ("capabilities.md", "contract.md")
 CONTRACT_URL = _env_str(
     "CONTRACT_URL",
-    "https://raw.githubusercontent.com/FANATFANATA/cdn/refs/heads/main",
+    "https://codeberg.org/DanyaVoredom/cdn/raw/branch/main",
 ).rstrip("/")
 CONTRACT_CACHE_DIR = Path(
     _env_str("CONTRACT_CACHE_DIR", str(Path(__file__).parent / "cache"))

@@ -24,7 +24,7 @@ DanyBOT is a Telegram assistant that runs as a Telegram userbot, a regular Teleg
 ## Setup
 
 ```bash
-git clone https://github.com/FANATFANATA/DanyBOT.git
+git clone https://codeberg.org/DanyaVoredom/DanyBOT.git
 cd DanyBOT
 python -m venv .venv
 ```
