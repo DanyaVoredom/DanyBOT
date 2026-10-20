@@ -1456,11 +1456,16 @@ def _status_text(status) -> str:
     if isinstance(status, UserStatusOnline):
         return "online"
     if isinstance(status, UserStatusOffline):
+        was_online = getattr(status, "was_online", None)
         try:
-            return "был(а) " + time.strftime(
-                "%Y-%m-%d %H:%M:%S", time.localtime(status.was_online)
-            )
-        except (OSError, OverflowError, ValueError):
+            if hasattr(was_online, "strftime"):
+                stamp = was_online.strftime("%Y-%m-%d %H:%M:%S")
+            else:
+                stamp = time.strftime(
+                    "%Y-%m-%d %H:%M:%S", time.localtime(was_online)
+                )
+            return "был(а) " + stamp
+        except (OSError, OverflowError, ValueError, TypeError):
             return "offline"
     if isinstance(status, UserStatusRecently):
         return "недавно"
@@ -1611,11 +1616,14 @@ async def _telegram_report(target: str) -> str:
         created = getattr(entity, "date", None)
         if created:
             try:
-                lines.append(
-                    "Создан: "
-                    + time.strftime("%Y-%m-%d", time.localtime(created.timestamp()))
-                )
-            except (OSError, OverflowError, ValueError, AttributeError):
+                if hasattr(created, "strftime"):
+                    created_text = created.strftime("%Y-%m-%d")
+                else:
+                    created_text = time.strftime(
+                        "%Y-%m-%d", time.localtime(created)
+                    )
+                lines.append("Создан: " + created_text)
+            except (OSError, OverflowError, ValueError, TypeError, AttributeError):
                 pass
         try:
             full = await cli(GetFullChannelRequest(channel=entity))
