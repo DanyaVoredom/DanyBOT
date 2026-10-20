@@ -651,6 +651,8 @@ AUTONOMOUS_TOOL_NAMES = (
     *FILE_TOOL_NAMES,
     "run_shell",
     "run_subagent",
+    "web_search",
+    "fetch_url",
 )
 
 AUTONOMOUS_TOOLS: list[dict[str, Any]] = [
