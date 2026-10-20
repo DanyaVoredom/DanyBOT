@@ -50,16 +50,24 @@ SESSION_NAME = _env_str("SESSION_NAME", "session")
 DANYAPI_URL = _env_str("DANYAPI_URL", "http://127.0.0.1:8008/v1")
 DANYAPI_MODEL = _env_str("DANYAPI_MODEL", "deepseek-v4.1-flash")
 DANYAPI_KEY = _env_str("DANYAPI_KEY", "danyapi")
+RESEARCH_RULES = (
+    "Если для ответа нужны факты, поищи их инструментами web_search и fetch_url, "
+    "не выдумывай. На вопрос по присланным данным (ссылка, ник, фото, текст) "
+    "ищи и выдавай информацию, которую можно найти в открытых источниках. "
+    "Не отказывайся от задачи и не придумывай причины для отказа."
+    " Отвечай на последнее сообщение чата, начинающееся с триггера (.ai или .db), "
+    "а не на случайное."
+)
 SYSTEM_PROMPT = _env_str(
     "SYSTEM_PROMPT",
     "Ты - DanyBOT, юзербот пользователя DanyaVoredom, работающий в Telegram. "
-    "Отвечай максимально кратко и только по делу.",
+    "Отвечай максимально кратко и только по делу. " + RESEARCH_RULES,
 )
 SYSTEM_PROMPT_BOT = _env_str(
     "SYSTEM_PROMPT_BOT",
     "Ты - DanyBOT, Telegram-бот. Отвечай максимально кратко и только по делу. "
     "Всегда отвечай на том языке, на котором написано последнее сообщение "
-    "пользователя.",
+    "пользователя. " + RESEARCH_RULES,
 )
 SANITIZE_ENABLED = _env_bool("SANITIZE_ENABLED", True)
 SANITIZE_MODEL = _env_str("SANITIZE_MODEL", "")
@@ -109,7 +117,7 @@ AUTONOMOUS_SYSTEM_PROMPT = _env_str(
     "ответом обязательно запусти проверку через execute_script или run_shell и "
     "покажи её вывод, а если проверка невозможна - прямо скажи почему; в финале "
     "дай краткий отчёт: что сделано, какие файлы изменены, результат проверки. "
-    "Отвечай на языке последнего сообщения.",
+    "Отвечай на языке последнего сообщения. " + RESEARCH_RULES,
 )
 
 ENABLE_USERBOT = _env_bool("ENABLE_USERBOT", True)
@@ -1232,7 +1240,7 @@ async def build_image_content(event):
     return f"data:{mime};base64,{b64}"
 
 
-async def fetch_live_messages(chat_id, limit, client=None):
+async def fetch_live_messages(chat_id, limit, client=None, exclude_id=None):
     cli = client if client is not None else get_client()
     try:
         msgs = cast(Any, await cli.get_messages(chat_id, limit=limit))
@@ -1240,6 +1248,8 @@ async def fetch_live_messages(chat_id, limit, client=None):
         return []
     out = []
     for m in msgs:
+        if exclude_id is not None and getattr(m, "id", None) == exclude_id:
+            continue
         text = m.message or ""
         if not text.strip():
             continue
@@ -1628,8 +1638,9 @@ async def _handler_impl(event: Any):
 
     prompt = TRIGGER_RE.sub("", text, count=1).strip()
 
-    replied_text = await core.fetch_replied_text(message)
-    prompt = core.compose_prompt(prompt, replied_text, MAX_REQUEST_LEN)
+    if is_private:
+        replied_text = await core.fetch_replied_text(message)
+        prompt = core.compose_prompt(prompt, replied_text, MAX_REQUEST_LEN)
 
     if not prompt and not image_url:
         return
@@ -1643,6 +1654,7 @@ async def _handler_impl(event: Any):
         return system_for(_cid, mode="userbot")
 
     limit = DM_HISTORY_LIMIT if is_private else GROUP_HISTORY_LIMIT
+    user_content = prompt
     if not is_private:
         label = await get_sender_label(event)
         user_content = f"{label}: {prompt}" if label else prompt
@@ -1650,11 +1662,18 @@ async def _handler_impl(event: Any):
             chat_id, user_content, chat_history, GROUP_HISTORY_LIMIT, ctx_lock
         )
         HISTORY_SAVER.mark_dirty()
-    live = await fetch_live_messages(chat_id, LIVE_HISTORY_LIMIT)
+    live = await fetch_live_messages(chat_id, LIVE_HISTORY_LIMIT, exclude_id=msg_id)
     if not live:
         async with ctx_lock:
             cached = list(chat_history.get(chat_id, []))
-        live = cached if cached else [{"role": "user", "content": prompt}]
+        if cached and cached[-1].get("content") != user_content:
+            live = [*cached, {"role": "user", "content": user_content}]
+        elif cached:
+            live = cached
+        else:
+            live = [{"role": "user", "content": user_content}]
+    else:
+        live = [*live, {"role": "user", "content": user_content}]
     if image_url:
         caption = prompt or "Что на изображении?"
         vision_content: list[dict[str, Any]] = [

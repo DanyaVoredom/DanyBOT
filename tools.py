@@ -16,6 +16,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 import urllib.parse
 from pathlib import Path
 from typing import Any
@@ -1088,6 +1089,19 @@ def _parse_ddg(text, limit):
 
 
 SEARCH_ENGINES = ((BRAVE_SEARCH_URL, _parse_brave), (DDG_SEARCH_URL, _parse_ddg))
+SEARCH_ATTEMPTS = max(1, core._env_int("SEARCH_ATTEMPTS", 2))
+SEARCH_COOLDOWN = max(1.0, core._env_float("SEARCH_COOLDOWN", 60.0))
+SEARCH_BUDGET = max(5.0, core._env_float("SEARCH_BUDGET", 20.0))
+SEARCH_RETRY_STATUSES = frozenset({403, 429, 503})
+_search_cooldown: dict[str, float] = {}
+
+
+def _search_status(exc) -> int:
+    response = getattr(exc, "response", None)
+    try:
+        return int(getattr(response, "status_code", 0) or 0)
+    except (TypeError, ValueError):
+        return 0
 
 
 def _error_label(exc) -> str:
@@ -1097,30 +1111,78 @@ def _error_label(exc) -> str:
     return type(exc).__name__
 
 
+def _retry_after_seconds(exc) -> float:
+    response = getattr(exc, "response", None)
+    headers = getattr(response, "headers", None) or {}
+    raw = headers.get("retry-after", "") or headers.get("Retry-After", "")
+    try:
+        value = float(str(raw).strip())
+    except (TypeError, ValueError):
+        return 0.0
+    return max(0.0, min(SEARCH_COOLDOWN, value))
+
+
+async def _search_engine_once(url, parser, query, limit):
+    hc = _get_httpx_client()
+    async with hc.stream("GET", url, params={"q": query}, timeout=20) as resp:
+        resp.raise_for_status()
+        body, _cut = await _read_capped(resp, MAX_SEARCH_BYTES)
+    return parser(body.decode("utf-8", errors="replace"), limit)
+
+
 async def _tool_web_search(arguments, chat_id, client, stats, unrestricted=False):
     query = _str_arg(arguments, "query")
     if not query:
         return "Пустой запрос."
     limit = _int_arg(arguments, "limit", 5, 1, 10)
-    hc = _get_httpx_client()
+    deadline = time.monotonic() + SEARCH_BUDGET
+    attempts = {url: 0 for url, _ in SEARCH_ENGINES}
     errors = []
-    for url, parser in SEARCH_ENGINES:
-        try:
-            async with hc.stream("GET", url, params={"q": query}, timeout=20) as resp:
-                resp.raise_for_status()
-                body, _cut = await _read_capped(resp, MAX_SEARCH_BYTES)
-        except (httpx.HTTPError, OSError, ValueError) as exc:
-            errors.append(f"{url}: {_error_label(exc)}")
-            continue
-        results = parser(body.decode("utf-8", errors="replace"), limit)
-        if results:
-            return "\n\n".join(results)
-        errors.append(f"{url}: пустая выдача")
+    while True:
+        for url, parser in SEARCH_ENGINES:
+            if attempts[url] >= SEARCH_ATTEMPTS:
+                continue
+            if _search_cooldown.get(url, 0.0) > time.monotonic():
+                continue
+            attempts[url] += 1
+            try:
+                results = await _search_engine_once(url, parser, query, limit)
+            except (httpx.HTTPError, OSError, ValueError) as exc:
+                status = _search_status(exc)
+                if status in SEARCH_RETRY_STATUSES:
+                    delay = _retry_after_seconds(exc)
+                    _search_cooldown[url] = time.monotonic() + (
+                        delay if delay > 0 else SEARCH_COOLDOWN
+                    )
+                    errors.append(f"{url}: HTTP {status} (лимит запросов)")
+                else:
+                    errors.append(f"{url}: {_error_label(exc)}")
+                continue
+            if results:
+                return "\n\n".join(results)
+            errors.append(f"{url}: пустая выдача")
+        now = time.monotonic()
+        waiting = [
+            _search_cooldown[url] - now
+            for url, _ in SEARCH_ENGINES
+            if attempts[url] < SEARCH_ATTEMPTS
+            and _search_cooldown.get(url, 0.0) > now
+        ]
+        if not waiting:
+            break
+        pause = min(waiting)
+        if now + pause > deadline:
+            break
+        await asyncio.sleep(pause)
     logger.warning("web_search без результатов: %s", "; ".join(errors))
     failures = [e for e in errors if "пустая выдача" not in e]
     if failures:
+        if all("лимит запросов" in e for e in failures):
+            return "Поиск временно ограничен лимитом запросов, попробуй позже."
         return f"Ошибка поиска: {'; '.join(failures)}"
-    return "Ничего не найдено."
+    if errors:
+        return "Ничего не найдено."
+    return "Поиск временно ограничен лимитом запросов, попробуй позже."
 
 
 async def _check_public_url(url: str) -> str:
