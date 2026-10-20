@@ -526,6 +526,9 @@ def settings_report(chat_id):
         if chat_id in reasoning_on
         else l10n.t("state_off")
     )
+    messages_state = (
+        l10n.t("state_on") if chat_id in messages_chats else l10n.t("state_off")
+    )
     return (
         f"{l10n.t('settings_title')}\n"
         f"{l10n.t('model_label')}: {current}\n"
@@ -533,6 +536,7 @@ def settings_report(chat_id):
         f"{l10n.t('reasoning_api_label')}: {api_state}\n"
         f"{l10n.t('effort_label')}: {effort}\n"
         f"{l10n.t('tools_label')}: {tools_state}\n"
+        f"{l10n.t('messages_state', state=messages_state)}\n"
         f"{l10n.t('context_label')}: {ctx_len}/{limit}"
     )
 
