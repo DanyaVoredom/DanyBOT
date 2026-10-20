@@ -2049,7 +2049,7 @@ async def _handler_impl(event: Any):
 
     prompt = TRIGGER_RE.sub("", text, count=1).strip()
 
-    if is_private and sender_id in OWNER_IDS:
+    if sender_id in OWNER_IDS:
         if prompt.strip().lower() in ("//dox", "//osint", "//whois", "//info"):
             await safe_reply(event, "Укажи цель: //dox @username")
             return
