@@ -84,7 +84,7 @@ Owners can ignore a chat entirely with `.ignore` (or `.ai ignore` / `.db ignore`
 
 In userbot mode, `.db messages on` includes all regular chat messages in the model context, not just triggers and bot answers. `.db messages off` limits the context to triggers and answers. The setting is stored per chat.
 
-Owners can run `.dox @username` (also `.osint`, `.whois`, `.info`, `.lookup`, `.userinfo`, `.tg`, `.profile`, `.докс`, `.осинт`, `.пробив`) in private chats and groups. The report has three sections: Telethon findings, AI findings, and an AI summary. The `.ai //dox @username` form still works.
+Owners can run `.dox` with an @username, phone number, birth date or full name (also `.osint`, `.whois`, `.info`, `.lookup`, `.userinfo`, `.tg`, `.profile`, `.докс`, `.осинт`, `.пробив`) in private chats and groups. With no target, a private chat doxes its peer, and a reply doxes the replied user. Only the final AI summary is sent to the chat. `.autodox` (also `.chain`, `.deep`, `.цепочка`, `.автодокс`) follows found @usernames, phones, emails and t.me links up to three levels. `.ai //dox` and `.ai //autodox` still work.
 
 Autonomous mode exposes powerful local tools, including shell and file operations. Enable it only for trusted owners and configure `AUTONOMOUS_ROOT` for the intended working directory.
 
