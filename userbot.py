@@ -197,6 +197,7 @@ MODELS: list[str] = [DANYAPI_MODEL]
 model_overrides: dict[int, str] = {}
 autonomous_chats: set[int] = set()
 ignored_chats: set[int] = set()
+messages_chats: set[int] = set()
 reasoning_hidden: set[int] = set()
 tools_hidden: set[int] = set()
 reasoning_on: set[int] = set()
@@ -1241,7 +1242,9 @@ async def build_image_content(event):
     return f"data:{mime};base64,{b64}"
 
 
-async def fetch_live_messages(chat_id, limit, client=None, exclude_id=None):
+async def fetch_live_messages(
+    chat_id, limit, client=None, exclude_id=None, include_all=True
+):
     cli = client if client is not None else get_client()
     try:
         msgs = cast(Any, await cli.get_messages(chat_id, limit=limit))
@@ -1254,10 +1257,11 @@ async def fetch_live_messages(chat_id, limit, client=None, exclude_id=None):
         text = m.message or ""
         if not text.strip():
             continue
-        if getattr(m, "out", False):
-            role = "user" if bool(TRIGGER_RE.search(text)) else "assistant"
-        else:
-            role = "user"
+        is_trigger = bool(TRIGGER_RE.search(text))
+        is_out = bool(getattr(m, "out", False))
+        if not include_all and not is_trigger and not is_out:
+            continue
+        role = ("user" if is_trigger else "assistant") if is_out else "user"
         out.append({"role": role, "content": text})
     out.reverse()
     return out
@@ -1299,6 +1303,7 @@ def get_help_text() -> str:
             l10n.t("trigger_role_cmd"),
             l10n.t("trigger_ignore_cmd"),
             l10n.t("trigger_unignore_cmd"),
+            l10n.t("trigger_messages_cmd"),
             l10n.t("trigger_help_alias"),
         ]
     )
@@ -1475,6 +1480,24 @@ async def _handler_impl(event: Any):
         save_state()
         return
 
+    if command and command[0] in ("messages", "messages_status"):
+        if sender_id not in OWNER_IDS:
+            await safe_reply(event, l10n.t("toggle_owner_only"))
+            return
+        if command[0] == "messages":
+            if command[1]:
+                messages_chats.add(chat_id)
+            else:
+                messages_chats.discard(chat_id)
+            save_state()
+        state = (
+            l10n.t("state_on")
+            if chat_id in messages_chats
+            else l10n.t("state_off")
+        )
+        await safe_reply(event, l10n.t("messages_state", state=state))
+        return
+
     if command and command[0] == "lang":
         arg = command[1] if len(command) > 1 else None
         if arg:
@@ -1607,21 +1630,23 @@ async def _handler_impl(event: Any):
             await safe_reply(event, text_out)
             return
 
-    await core.append_message_context(
-        STORE,
-        chat_id,
-        msg_id,
-        is_private,
-        text,
-        is_self,
-        triggered,
-        lambda t, tr: TRIGGER_RE.sub("", t, count=1).strip() if tr else t.strip(),
-        strip_role_tag,
-        lambda: get_sender_label(event),
-        DM_HISTORY_LIMIT,
-        GROUP_HISTORY_LIMIT,
-        HISTORY_SAVER.mark_dirty,
-    )
+    include_all = chat_id in messages_chats
+    if is_private and (include_all or triggered or is_self):
+        await core.append_message_context(
+            STORE,
+            chat_id,
+            msg_id,
+            is_private,
+            text,
+            is_self,
+            triggered,
+            lambda t, tr: TRIGGER_RE.sub("", t, count=1).strip() if tr else t.strip(),
+            strip_role_tag,
+            lambda: get_sender_label(event),
+            DM_HISTORY_LIMIT,
+            GROUP_HISTORY_LIMIT,
+            HISTORY_SAVER.mark_dirty,
+        )
 
     if (
         AWAY_ENABLED
@@ -1683,7 +1708,9 @@ async def _handler_impl(event: Any):
             chat_id, user_content, chat_history, GROUP_HISTORY_LIMIT, ctx_lock
         )
         HISTORY_SAVER.mark_dirty()
-    live = await fetch_live_messages(chat_id, LIVE_HISTORY_LIMIT, exclude_id=msg_id)
+    live = await fetch_live_messages(
+        chat_id, LIVE_HISTORY_LIMIT, exclude_id=msg_id, include_all=include_all
+    )
     if not live:
         async with ctx_lock:
             cached = list(chat_history.get(chat_id, []))

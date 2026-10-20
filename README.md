@@ -82,6 +82,8 @@ The bot provides `/help` and `/settings`. Owners can use commands for model sele
 
 Owners can ignore a chat entirely with `.ignore` (or `.ai ignore` / `.db ignore` in userbot mode). Ignored chats are skipped, including triggers, history, and file imports. Use `.unignore` to restore normal handling.
 
+In userbot mode, `.db messages on` includes all regular chat messages in the model context, not just triggers and bot answers. `.db messages off` limits the context to triggers and answers. The setting is stored per chat.
+
 Autonomous mode exposes powerful local tools, including shell and file operations. Enable it only for trusted owners and configure `AUTONOMOUS_ROOT` for the intended working directory.
 
 ## License

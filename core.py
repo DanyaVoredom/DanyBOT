@@ -396,6 +396,7 @@ SUB_ALIASES = {
     "role": ("role",),
     "ignore": ("ignore",),
     "unignore": ("unignore",),
+    "messages": ("messages",),
 }
 
 _SUB_LOOKUP = {
@@ -423,6 +424,9 @@ def handle_commands(text) -> tuple[str, Any] | None:
     if low in (".ignore", ".unignore"):
         return (low[1:], None)
 
+    if low == ".messages" or low.startswith(".messages "):
+        return _bool_command("messages", low[len(".messages") :].strip())
+
     rest, alias = _strip_alias_prefix(low)
     if alias is None or not rest:
         return None
@@ -434,7 +438,7 @@ def handle_commands(text) -> tuple[str, Any] | None:
     cmd = _SUB_LOOKUP.get(sub)
     if cmd is None:
         return None
-    if cmd in ("reasoning", "reasoning_api", "tools"):
+    if cmd in ("reasoning", "reasoning_api", "tools", "messages"):
         return _bool_command(cmd, arg)
     if cmd == "model":
         return ("model", arg or None)
@@ -557,6 +561,7 @@ def parse_state_data(data):
         "model_overrides": _int_map(data.get("model_overrides", {})),
         "autonomous_chats": _int_set(data.get("autonomous_chats", [])),
         "ignored_chats": _int_set(data.get("ignored_chats", [])),
+        "messages_chats": _int_set(data.get("messages_chats", [])),
         "reasoning_hidden": _int_set(data.get("reasoning_hidden", [])),
         "tools_hidden": _int_set(data.get("tools_hidden", [])),
         "reasoning_on": _int_set(data.get("reasoning_on", [])),
@@ -643,6 +648,7 @@ def _state_payload(state) -> str:
         "model_overrides": {str(k): v for k, v in state["model_overrides"].items()},
         "autonomous_chats": sorted(state.get("autonomous_chats", [])),
         "ignored_chats": sorted(state.get("ignored_chats", [])),
+        "messages_chats": sorted(state.get("messages_chats", [])),
         "reasoning_hidden": sorted(state.get("reasoning_hidden", [])),
         "tools_hidden": sorted(state.get("tools_hidden", [])),
         "reasoning_on": sorted(state.get("reasoning_on", [])),
@@ -718,6 +724,7 @@ _MODE_KEYS = (
     "model_overrides",
     "autonomous_chats",
     "ignored_chats",
+    "messages_chats",
     "reasoning_hidden",
     "tools_hidden",
     "reasoning_on",
@@ -858,6 +865,7 @@ def load_state_into(store, scope, logger=None, journal=None):
     store.model_overrides = state["model_overrides"]
     store.autonomous_chats = state["autonomous_chats"]
     store.ignored_chats = state["ignored_chats"]
+    store.messages_chats = state["messages_chats"]
     store.reasoning_hidden = state["reasoning_hidden"]
     store.tools_hidden = state["tools_hidden"]
     store.reasoning_on = state["reasoning_on"]
@@ -871,6 +879,7 @@ def save_state_from(store, scope, logger, journal=None) -> bool:
         "model_overrides": store.model_overrides,
         "autonomous_chats": store.autonomous_chats,
         "ignored_chats": store.ignored_chats,
+        "messages_chats": store.messages_chats,
         "reasoning_hidden": store.reasoning_hidden,
         "tools_hidden": store.tools_hidden,
         "reasoning_on": store.reasoning_on,
