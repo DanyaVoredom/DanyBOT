@@ -4,6 +4,7 @@ import contextlib
 import functools
 import json
 import logging
+import re
 import struct
 import sys
 import time
@@ -17,6 +18,20 @@ from openai import AsyncOpenAI, OpenAIError
 from telethon import TelegramClient, events
 from telethon.errors import AuthKeyError, RPCError
 from telethon.sessions import StringSession
+from telethon.tl.functions.channels import GetFullChannelRequest
+from telethon.tl.functions.messages import GetCommonChatsRequest, GetFullChatRequest
+from telethon.tl.functions.photos import GetUserPhotosRequest
+from telethon.tl.functions.users import GetFullUserRequest
+from telethon.tl.types import (
+    Channel,
+    Chat,
+    User,
+    UserStatusLastMonth,
+    UserStatusLastWeek,
+    UserStatusOffline,
+    UserStatusOnline,
+    UserStatusRecently,
+)
 
 import core
 import l10n
@@ -1403,6 +1418,283 @@ async def refresh_models():
         logger.warning("Не удалось загрузить модели из DanyAPI: %s", exc)
 
 
+DOX_COMMAND_RE = re.compile(
+    r"^//\s*(?:dox|osint|whois|info)\s+(\S.*)$", re.IGNORECASE | re.DOTALL
+)
+DOX_MAX_CHARS = 3500
+
+
+def _normalize_target(raw: str) -> str:
+    value = (raw or "").strip().strip("\"'`").strip()
+    if not value:
+        return ""
+    match = re.search(
+        r"(?:t(?:elegram)?\.me|telegram\.dog)/([A-Za-z0-9_]+)", value, re.IGNORECASE
+    )
+    if match:
+        return match.group(1)
+    if value.startswith("tg://resolve"):
+        match = re.search(r"[?&]domain=([A-Za-z0-9_]+)", value)
+        if match:
+            return match.group(1)
+    return value.split()[0]
+
+
+def _status_text(status) -> str:
+    if isinstance(status, UserStatusOnline):
+        return "online"
+    if isinstance(status, UserStatusOffline):
+        try:
+            return "был(а) " + time.strftime(
+                "%Y-%m-%d %H:%M:%S", time.localtime(status.was_online)
+            )
+        except (OSError, OverflowError, ValueError):
+            return "offline"
+    if isinstance(status, UserStatusRecently):
+        return "недавно"
+    if isinstance(status, UserStatusLastWeek):
+        return "на этой неделе"
+    if isinstance(status, UserStatusLastMonth):
+        return "в этом месяце"
+    return "скрыт"
+
+
+def _full_user(full):
+    return getattr(full, "full_user", full)
+
+
+def _birthday_text(value) -> str:
+    if not value:
+        return ""
+    day = getattr(value, "day", None)
+    month = getattr(value, "month", None)
+    year = getattr(value, "year", None)
+    if not day or not month:
+        return ""
+    text = f"{int(day):02d}.{int(month):02d}"
+    if year:
+        text += f".{int(year)}"
+    return text
+
+
+async def _common_chat_titles(cli, entity, limit=20) -> tuple[list[str], str]:
+    try:
+        common = await cli(GetCommonChatsRequest(user_id=entity, max_id=0, limit=100))
+    except (RPCError, OSError, ValueError, TypeError) as exc:
+        return [], str(exc)
+    titles = []
+    for chat in getattr(common, "chats", ()) or ():
+        title = getattr(chat, "title", None)
+        if not title and getattr(chat, "username", None):
+            title = "@" + chat.username
+        if title:
+            titles.append(str(title))
+    return titles[:limit], ""
+
+
+def _message_texts(messages, limit=5) -> list[str]:
+    out = []
+    for message in messages or ():
+        text = (getattr(message, "message", None) or "").strip()
+        if text:
+            out.append(text[:200])
+        if len(out) >= limit:
+            break
+    return out
+
+
+async def _telegram_report(target: str) -> str:
+    cli = get_client()
+    entity = await cli.get_entity(target)
+    lines = []
+    if isinstance(entity, User):
+        lines.append("Тип: пользователь")
+    elif isinstance(entity, Channel):
+        lines.append("Тип: " + ("канал" if entity.broadcast else "мегагруппа"))
+    elif isinstance(entity, Chat):
+        lines.append("Тип: группа")
+    else:
+        lines.append(f"Тип: {type(entity).__name__}")
+    entity_id = getattr(entity, "id", None)
+    if entity_id is not None:
+        lines.append(f"ID: {entity_id}")
+    username = getattr(entity, "username", None)
+    if username:
+        lines.append(f"Юзернейм: @{username}")
+    elif isinstance(entity, User):
+        lines.append("Юзернейм: нет")
+
+    if isinstance(entity, User):
+        name = " ".join(
+            part
+            for part in (
+                getattr(entity, "first_name", "") or "",
+                getattr(entity, "last_name", "") or "",
+            )
+            if part
+        ).strip()
+        lines.append(f"Имя: {name or 'не указано'}")
+        if getattr(entity, "phone", None):
+            lines.append(f"Телефон: +{entity.phone}")
+        flags = [
+            label
+            for attr, label in (
+                ("bot", "бот"),
+                ("verified", "verified"),
+                ("restricted", "restricted"),
+                ("scam", "scam"),
+                ("fake", "fake"),
+            )
+            if getattr(entity, attr, False)
+        ]
+        if flags:
+            lines.append("Флаги: " + ", ".join(flags))
+        lines.append("Статус: " + _status_text(getattr(entity, "status", None)))
+        if getattr(entity, "lang_code", None):
+            lines.append(f"Язык: {entity.lang_code}")
+        try:
+            full = await cli(GetFullUserRequest(entity))
+            info = _full_user(full)
+            about = getattr(info, "about", None)
+            if about:
+                lines.append("Био: " + str(about).replace("\n", " ")[:500])
+            birthday = _birthday_text(getattr(info, "birthday", None))
+            if birthday:
+                lines.append(f"День рождения: {birthday}")
+            common_count = getattr(info, "common_chats_count", 0) or 0
+            if common_count:
+                titles, _error = await _common_chat_titles(cli, entity)
+                if titles:
+                    lines.append(f"Общие чаты ({common_count}): " + ", ".join(titles))
+                else:
+                    lines.append(f"Общие чаты: {common_count}")
+            personal_channel_id = getattr(info, "personal_channel_id", None)
+            if personal_channel_id:
+                lines.append(f"Личный канал ID: {personal_channel_id}")
+            try:
+                photos = await cli(
+                    GetUserPhotosRequest(user_id=entity, offset=0, max_id=0, limit=100)
+                )
+                count = len(getattr(photos, "photos", ()) or ())
+                lines.append(f"Фото профиля: {count}")
+            except (RPCError, OSError, ValueError, TypeError):
+                pass
+        except (RPCError, OSError, ValueError, TypeError) as exc:
+            lines.append(f"Доп. данные: ошибка {type(exc).__name__}")
+
+    elif isinstance(entity, Channel):
+        lines.append(f"Название: {getattr(entity, 'title', None) or '?'}")
+        flags = [
+            label
+            for attr, label in (
+                ("verified", "verified"),
+                ("restricted", "restricted"),
+                ("scam", "scam"),
+                ("fake", "fake"),
+            )
+            if getattr(entity, attr, False)
+        ]
+        if flags:
+            lines.append("Флаги: " + ", ".join(flags))
+        created = getattr(entity, "date", None)
+        if created:
+            try:
+                lines.append(
+                    "Создан: "
+                    + time.strftime("%Y-%m-%d", time.localtime(created.timestamp()))
+                )
+            except (OSError, OverflowError, ValueError, AttributeError):
+                pass
+        try:
+            full = await cli(GetFullChannelRequest(channel=entity))
+            info = getattr(full, "full_chat", full)
+            about = getattr(info, "about", None)
+            if about:
+                lines.append("Описание: " + str(about).replace("\n", " ")[:500])
+            participants = getattr(info, "participants_count", None)
+            if participants is not None:
+                lines.append(f"Участников: {participants}")
+            online = getattr(info, "online_count", None)
+            if online is not None:
+                lines.append(f"Онлайн: {online}")
+        except (RPCError, OSError, ValueError, TypeError) as exc:
+            lines.append(f"Доп. данные: ошибка {type(exc).__name__}")
+        try:
+            messages = await cli.get_messages(entity, limit=5)
+            texts = _message_texts(messages)
+            if texts:
+                lines.append(
+                    "Последние сообщения:\n" + "\n".join(f"- {t}" for t in texts)
+                )
+        except (RPCError, OSError, ValueError, TypeError):
+            pass
+
+    elif isinstance(entity, Chat):
+        lines.append(f"Название: {getattr(entity, 'title', None) or '?'}")
+        try:
+            full = await cli(GetFullChatRequest(chat_id=entity.id))
+            info = getattr(full, "full_chat", full)
+            about = getattr(info, "about", None)
+            if about:
+                lines.append("Описание: " + str(about).replace("\n", " ")[:500])
+            participants = getattr(info, "participants_count", None)
+            if participants is not None:
+                lines.append(f"Участников: {participants}")
+        except (RPCError, OSError, ValueError, TypeError) as exc:
+            lines.append(f"Доп. данные: ошибка {type(exc).__name__}")
+        try:
+            messages = await cli.get_messages(entity, limit=5)
+            texts = _message_texts(messages)
+            if texts:
+                lines.append(
+                    "Последние сообщения:\n" + "\n".join(f"- {t}" for t in texts)
+                )
+        except (RPCError, OSError, ValueError, TypeError):
+            pass
+
+    return "\n".join(lines)
+
+
+async def _web_report(handle: str, chat_id) -> str:
+    queries = [f'"@{handle}"', f'"{handle}" telegram']
+    chunks = []
+    for query in queries:
+        try:
+            result = await tools_module._tool_web_search(
+                {"query": query, "limit": 5}, chat_id, None, None
+            )
+        except (OSError, ValueError, TypeError, RuntimeError) as exc:
+            chunks.append(f"{query}: ошибка {type(exc).__name__}")
+            continue
+        if result and result != "Ничего не найдено.":
+            chunks.append(f"Запрос: {query}\n{result}")
+    return "\n\n".join(chunks)
+
+
+async def _dox_report(target: str, chat_id) -> str:
+    handle = _normalize_target(target)
+    if not handle:
+        return "Укажи цель: //dox @username"
+    tg_result, web_result = await asyncio.gather(
+        _telegram_report(handle),
+        _web_report(handle.lstrip("@"), chat_id),
+        return_exceptions=True,
+    )
+    parts = []
+    for label, result in (("Telegram", tg_result), ("Веб", web_result)):
+        if isinstance(result, asyncio.CancelledError):
+            raise result
+        if isinstance(result, Exception):
+            parts.append(f"{label}: ошибка {type(result).__name__}: {result}")
+        elif result:
+            prefix = "Открытые источники:\n" if label == "Веб" else ""
+            parts.append(prefix + str(result))
+    text = f"OSINT @{handle.lstrip('@')}\n\n" + "\n\n".join(parts)
+    if len(text) > DOX_MAX_CHARS:
+        text = text[:DOX_MAX_CHARS] + "\n…"
+    return text
+
+
 async def handler(event: Any):
     user = getattr(event, "sender", None)
     if user is None:
@@ -1692,6 +1984,17 @@ async def _handler_impl(event: Any):
     logger.info("Запрос из чата %s от %s: %s", chat_id, sender_id, text[:100])
 
     prompt = TRIGGER_RE.sub("", text, count=1).strip()
+
+    if is_private and sender_id in OWNER_IDS:
+        if prompt.strip().lower() in ("//dox", "//osint", "//whois", "//info"):
+            await safe_reply(event, "Укажи цель: //dox @username")
+            return
+        dox_match = DOX_COMMAND_RE.match(prompt)
+        if dox_match:
+            logger.info("OSINT по %s в чате %s", dox_match.group(1), chat_id)
+            report = await _dox_report(dox_match.group(1), chat_id)
+            await safe_reply(event, report)
+            return
 
     if is_private:
         replied_text = await core.fetch_replied_text(message)
