@@ -1942,7 +1942,9 @@ def _extract_identifiers(text: str) -> list[str]:
         found.append("@" + match.group(1))
     for match in AUTODOX_PHONE_RE.finditer(text):
         raw = match.group(1).strip()
-        if re.fullmatch(r"\d{1,2}[./-]\d{1,2}[./-]\d{2,4}", raw):
+        if re.search(
+            r"(?<!\d)\d{1,2}[./-]\d{1,2}[./-]\d{2,4}(?!\d)", raw
+        ):
             continue
         digits = re.sub(r"\D", "", raw)
         minimum = 10 if raw.startswith("+") else 11
