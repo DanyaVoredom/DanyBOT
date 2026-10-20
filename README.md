@@ -80,6 +80,8 @@ The bot provides `/help` and `/settings`. Owners can use commands for model sele
 
 `/role` manages prompt roles. `/role` shows the active role and the available roles, `/role <name>` enables a role for the chat (or `.db role <name>` in userbot mode), and `/role off` clears it. Owners can add, delete, and inspect roles with `/role add <name> <prompt>`, `/role del <name>`, and `/role show <name>`. The active role prompt is added to the system prompt for that chat.
 
+Owners can ignore a chat entirely with `.ignore` (or `.ai ignore` / `.db ignore` in userbot mode). Ignored chats are skipped, including triggers, history, and file imports. Use `.unignore` to restore normal handling.
+
 Autonomous mode exposes powerful local tools, including shell and file operations. Enable it only for trusted owners and configure `AUTONOMOUS_ROOT` for the intended working directory.
 
 ## License

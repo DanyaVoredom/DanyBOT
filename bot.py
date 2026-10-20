@@ -58,6 +58,7 @@ PROXY_SCHEMES = {"socks5": "socks5", "socks4": "socks4", "http": "http"}
 
 model_overrides: dict[int, str] = {}
 autonomous_chats: set[int] = set()
+ignored_chats: set[int] = set()
 reasoning_hidden: set[int] = set()
 tools_hidden: set[int] = set()
 reasoning_on: set[int] = set()

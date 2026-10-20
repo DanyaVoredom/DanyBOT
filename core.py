@@ -394,6 +394,8 @@ SUB_ALIASES = {
     "lang": ("lang", "language"),
     "memory": ("memory",),
     "role": ("role",),
+    "ignore": ("ignore",),
+    "unignore": ("unignore",),
 }
 
 _SUB_LOOKUP = {
@@ -417,6 +419,9 @@ def handle_commands(text) -> tuple[str, Any] | None:
     low = text.strip().lower()
     if not low.startswith("."):
         return None
+
+    if low in (".ignore", ".unignore"):
+        return (low[1:], None)
 
     rest, alias = _strip_alias_prefix(low)
     if alias is None or not rest:
@@ -551,6 +556,7 @@ def parse_state_data(data):
     state = {
         "model_overrides": _int_map(data.get("model_overrides", {})),
         "autonomous_chats": _int_set(data.get("autonomous_chats", [])),
+        "ignored_chats": _int_set(data.get("ignored_chats", [])),
         "reasoning_hidden": _int_set(data.get("reasoning_hidden", [])),
         "tools_hidden": _int_set(data.get("tools_hidden", [])),
         "reasoning_on": _int_set(data.get("reasoning_on", [])),
@@ -636,6 +642,7 @@ def _state_payload(state) -> str:
     data = {
         "model_overrides": {str(k): v for k, v in state["model_overrides"].items()},
         "autonomous_chats": sorted(state.get("autonomous_chats", [])),
+        "ignored_chats": sorted(state.get("ignored_chats", [])),
         "reasoning_hidden": sorted(state.get("reasoning_hidden", [])),
         "tools_hidden": sorted(state.get("tools_hidden", [])),
         "reasoning_on": sorted(state.get("reasoning_on", [])),
@@ -710,6 +717,7 @@ def save_history_to(scope, history) -> bool:
 _MODE_KEYS = (
     "model_overrides",
     "autonomous_chats",
+    "ignored_chats",
     "reasoning_hidden",
     "tools_hidden",
     "reasoning_on",
@@ -849,6 +857,7 @@ def load_state_into(store, scope, logger=None, journal=None):
         return
     store.model_overrides = state["model_overrides"]
     store.autonomous_chats = state["autonomous_chats"]
+    store.ignored_chats = state["ignored_chats"]
     store.reasoning_hidden = state["reasoning_hidden"]
     store.tools_hidden = state["tools_hidden"]
     store.reasoning_on = state["reasoning_on"]
@@ -861,6 +870,7 @@ def save_state_from(store, scope, logger, journal=None) -> bool:
     payload = {
         "model_overrides": store.model_overrides,
         "autonomous_chats": store.autonomous_chats,
+        "ignored_chats": store.ignored_chats,
         "reasoning_hidden": store.reasoning_hidden,
         "tools_hidden": store.tools_hidden,
         "reasoning_on": store.reasoning_on,

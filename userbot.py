@@ -196,6 +196,7 @@ MODELS: list[str] = [DANYAPI_MODEL]
 
 model_overrides: dict[int, str] = {}
 autonomous_chats: set[int] = set()
+ignored_chats: set[int] = set()
 reasoning_hidden: set[int] = set()
 tools_hidden: set[int] = set()
 reasoning_on: set[int] = set()
@@ -1296,6 +1297,8 @@ def get_help_text() -> str:
             l10n.t("trigger_settings_cmd"),
             l10n.t("trigger_memory_cmd"),
             l10n.t("trigger_role_cmd"),
+            l10n.t("trigger_ignore_cmd"),
+            l10n.t("trigger_unignore_cmd"),
             l10n.t("trigger_help_alias"),
         ]
     )
@@ -1422,6 +1425,16 @@ async def _handler_impl(event: Any):
     if (chat_id, msg_id) in recent_reply_ids:
         return
 
+    try:
+        command = handle_commands(text)
+    except (KeyError, IndexError, TypeError, AttributeError, ValueError):
+        command = None
+
+    if chat_id in ignored_chats and not (
+        command and command[0] in ("ignore", "unignore")
+    ):
+        return
+
     if is_self:
         mark_human_activity()
 
@@ -1449,10 +1462,18 @@ async def _handler_impl(event: Any):
             )
             return
 
-    try:
-        command = handle_commands(text)
-    except (KeyError, IndexError, TypeError, AttributeError, ValueError):
-        command = None
+    if command and command[0] in ("ignore", "unignore"):
+        if sender_id not in OWNER_IDS:
+            await safe_reply(event, l10n.t("toggle_owner_only"))
+            return
+        if command[0] == "ignore":
+            ignored_chats.add(chat_id)
+            await safe_reply(event, l10n.t("chat_ignored"))
+        else:
+            ignored_chats.discard(chat_id)
+            await safe_reply(event, l10n.t("chat_unignored"))
+        save_state()
+        return
 
     if command and command[0] == "lang":
         arg = command[1] if len(command) > 1 else None
