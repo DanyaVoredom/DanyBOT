@@ -137,6 +137,7 @@ def _menu_commands(lang: str | None = None) -> list[BotCommand]:
         BotCommand(command="lang", description=l10n.t("cmd_lang", lang)),
         BotCommand(command="memory", description=l10n.t("cmd_memory", lang)),
         BotCommand(command="role", description=l10n.t("cmd_role", lang)),
+        BotCommand(command="compact", description=l10n.t("cmd_compact", lang)),
     ]
 
 
@@ -947,9 +948,6 @@ async def _handler_impl(event: Any):
     if command and command[0] == "compact":
         if sender_id not in userbot.OWNER_IDS:
             await safe_reply(event, l10n.t("compact_owner_only"))
-            return
-        if not autonomous_active_for(sender_id, chat_id):
-            await safe_reply(event, l10n.t("compact_autonomous_only"))
             return
         climit = core.history_limit(
             chat_id,
