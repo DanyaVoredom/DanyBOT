@@ -123,6 +123,9 @@ def cache_key(messages: list[dict[str, Any]], model: str) -> str:
 
 
 _T = {
+    "btn_compact": 'Compaction',
+    "btn_role": 'Prompt role',
+    "btn_memory": 'Memory file',
     "help_text": (
         "DanyBOT - commands:\n"
         "/help /start - help\n"
@@ -340,6 +343,9 @@ _T = {
 }
 
 _RU = {
+    "btn_compact": 'Сжатие истории',
+    "btn_role": 'Роль',
+    "btn_memory": 'Файл памяти',
     "help_text": (
         "DanyBOT - команды:\n"
         "/help /start - справка\n"
@@ -557,6 +563,9 @@ _RU = {
 }
 
 _UK = {
+    "btn_compact": 'Стиснення історії',
+    "btn_role": 'Роль',
+    "btn_memory": "Файл пам'яті",
     "help_text": (
         "DanyBOT - команди:\n"
         "/help /start - довідка\n"
@@ -762,6 +771,9 @@ _UK = {
 }
 
 _ES = {
+    "btn_compact": 'Compactar historial',
+    "btn_role": 'Rol',
+    "btn_memory": 'Archivo de memoria',
     "help_text": (
         "DanyBOT - comandos:\n"
         "/help /start - ayuda\n"
@@ -967,6 +979,9 @@ _ES = {
 }
 
 _DE = {
+    "btn_compact": 'Verlauf kompaktieren',
+    "btn_role": 'Rolle',
+    "btn_memory": 'Speicherdatei',
     "help_text": (
         "DanyBOT - Befehle:\n"
         "/help /start - Hilfe\n"
@@ -1172,6 +1187,9 @@ _DE = {
 }
 
 _FR = {
+    "btn_compact": "Compacter l'historique",
+    "btn_role": 'Role',
+    "btn_memory": 'Fichier memoire',
     "help_text": (
         "DanyBOT - commandes:\n"
         "/help /start - aide\n"
@@ -1377,6 +1395,9 @@ _FR = {
 }
 
 _IT = {
+    "btn_compact": 'Compatta cronologia',
+    "btn_role": 'Ruolo',
+    "btn_memory": 'File di memoria',
     "help_text": (
         "DanyBOT - comandi:\n"
         "/help /start - aiuto\n"
@@ -1582,6 +1603,9 @@ _IT = {
 }
 
 _PT = {
+    "btn_compact": 'Compactar historico',
+    "btn_role": 'Papel',
+    "btn_memory": 'Arquivo de memoria',
     "help_text": (
         "DanyBOT - comandos:\n"
         "/help /start - ajuda\n"
@@ -1787,6 +1811,9 @@ _PT = {
 }
 
 _PL = {
+    "btn_compact": 'Kompresuj historie',
+    "btn_role": 'Rola',
+    "btn_memory": 'Plik pamieci',
     "help_text": (
         "DanyBOT - komendy:\n"
         "/help /start - pomoc\n"
@@ -1992,6 +2019,9 @@ _PL = {
 }
 
 _TR = {
+    "btn_compact": 'Gecmisi sikistir',
+    "btn_role": 'Rol',
+    "btn_memory": 'Bellek dosyasi',
     "help_text": (
         "DanyBOT - komutlar:\n"
         "/help /start - yardim\n"

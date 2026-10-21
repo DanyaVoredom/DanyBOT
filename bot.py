@@ -132,13 +132,8 @@ def _entity_view(view) -> SimpleNamespace:
 def _menu_commands(lang: str | None = None) -> list[BotCommand]:
     return [
         BotCommand(command="help", description=l10n.t("cmd_help", lang)),
-        BotCommand(command="clear", description=l10n.t("cmd_clear", lang)),
         BotCommand(command="settings", description=l10n.t("cmd_settings", lang)),
         BotCommand(command="lang", description=l10n.t("cmd_lang", lang)),
-        BotCommand(command="memory", description=l10n.t("cmd_memory", lang)),
-        BotCommand(command="role", description=l10n.t("cmd_role", lang)),
-        BotCommand(command="compact", description=l10n.t("cmd_compact", lang)),
-        BotCommand(command="jailbreak", description=l10n.t("cmd_jailbreak", lang)),
     ]
 
 
@@ -1335,6 +1330,28 @@ def _settings_rows(chat_id, is_private=None) -> InlineKeyboardMarkup:
     rows.append(
         [
             InlineKeyboardButton(
+                text=l10n.t("btn_compact"), callback_data="settings:compact"
+            )
+        ]
+    )
+    rows.append(
+        [
+            InlineKeyboardButton(
+                text=l10n.t("btn_role"), callback_data="settings:role"
+            )
+        ]
+    )
+    if private:
+        rows.append(
+            [
+                InlineKeyboardButton(
+                    text=l10n.t("btn_memory"), callback_data="settings:memory"
+                )
+            ]
+        )
+    rows.append(
+        [
+            InlineKeyboardButton(
                 text=l10n.t("btn_clear_context"), callback_data="settings:clear"
             )
         ]
@@ -1528,6 +1545,67 @@ async def _callback_handler_impl(event: Any):
         else:
             userbot.jailbreak_disabled.add(chat_id)
         save_state()
+    elif action == "compact":
+        if event.sender_id not in userbot.OWNER_IDS:
+            await _answer(event, l10n.t("compact_owner_only"), alert=True)
+            return
+        climit = core.history_limit(
+            chat_id,
+            event.is_private,
+            userbot.DM_HISTORY_LIMIT,
+            userbot.GROUP_HISTORY_LIMIT,
+            unbounded=True,
+        )
+        async with ctx_lock:
+            chist = core.history_for(chat_history, chat_id, climit)
+            snapshot = list(chist)
+        if not snapshot:
+            await _answer(event, l10n.t("compact_empty"), alert=True)
+            return
+        await _answer(event, l10n.t("compact_running"))
+        try:
+            summary = await userbot.compact_history(
+                snapshot,
+                model_overrides.get(chat_id, userbot.DANYAPI_MODEL),
+                chat_id,
+            )
+        except (
+            TimeoutError,
+            userbot.OpenAIError,
+            OSError,
+            ValueError,
+            TypeError,
+            AttributeError,
+        ) as exc:
+            await _answer(
+                event, l10n.t("compact_failed", error=type(exc).__name__), alert=True
+            )
+            return
+        if not summary:
+            await _answer(event, l10n.t("compact_empty"), alert=True)
+            return
+        async with ctx_lock:
+            chist = core.history_for(chat_history, chat_id, climit)
+            chist.clear()
+            chist.append(
+                {"role": "user", "content": l10n.t("summary_prefix") + summary}
+            )
+        HISTORY_SAVER.mark_dirty()
+        await _answer(event, l10n.t("compact_done", count=len(snapshot)))
+        return
+    elif action == "role":
+        await _answer(event)
+        await safe_reply(event, core.role_status_text(chat_id))
+        return
+    elif action == "memory":
+        if not event.is_private:
+            await _answer(event, l10n.t("autonomous_dm_only"), alert=True)
+            return
+        await _answer(event)
+        await core.manual_memory_reply(
+            chat_id, None, lambda msg: safe_reply(event, msg)
+        )
+        return
     elif action == "clear":
         limit = core.history_limit(
             chat_id,
