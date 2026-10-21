@@ -138,6 +138,7 @@ def _menu_commands(lang: str | None = None) -> list[BotCommand]:
         BotCommand(command="memory", description=l10n.t("cmd_memory", lang)),
         BotCommand(command="role", description=l10n.t("cmd_role", lang)),
         BotCommand(command="compact", description=l10n.t("cmd_compact", lang)),
+        BotCommand(command="jailbreak", description=l10n.t("cmd_jailbreak", lang)),
     ]
 
 
@@ -943,6 +944,24 @@ async def _handler_impl(event: Any):
             )
         except (RPCError, OSError, ValueError, TypeError):
             logger.exception("Бот: не удалось отправить меню настроек")
+        return
+
+    if command and command[0] in ("jailbreak", "jailbreak_status"):
+        if sender_id not in userbot.OWNER_IDS:
+            await safe_reply(event, l10n.t("jailbreak_owner_only"))
+            return
+        if command[0] == "jailbreak":
+            if command[1]:
+                userbot.jailbreak_disabled.discard(chat_id)
+            else:
+                userbot.jailbreak_disabled.add(chat_id)
+            save_state()
+        state = (
+            l10n.t("state_off")
+            if chat_id in userbot.jailbreak_disabled
+            else l10n.t("state_on")
+        )
+        await safe_reply(event, l10n.t("jailbreak_status", state=state))
         return
 
     if command and command[0] == "compact":

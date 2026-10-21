@@ -397,6 +397,7 @@ SUB_ALIASES = {
     "ignore": ("ignore",),
     "unignore": ("unignore",),
     "messages": ("messages",),
+    "jailbreak": ("jailbreak", "jb"),
 }
 
 _SUB_LOOKUP = {
@@ -427,6 +428,10 @@ def handle_commands(text) -> tuple[str, Any] | None:
     if low == ".messages" or low.startswith(".messages "):
         return _bool_command("messages", low[len(".messages") :].strip())
 
+    for alias in (".jailbreak", ".jb"):
+        if low == alias or low.startswith(alias + " "):
+            return _bool_command("jailbreak", low[len(alias) :].strip())
+
     rest, alias = _strip_alias_prefix(low)
     if alias is None or not rest:
         return None
@@ -438,7 +443,7 @@ def handle_commands(text) -> tuple[str, Any] | None:
     cmd = _SUB_LOOKUP.get(sub)
     if cmd is None:
         return None
-    if cmd in ("reasoning", "reasoning_api", "tools", "messages"):
+    if cmd in ("reasoning", "reasoning_api", "tools", "messages", "jailbreak"):
         return _bool_command(cmd, arg)
     if cmd == "model":
         return ("model", arg or None)
@@ -467,6 +472,7 @@ BOT_COMMANDS = {
     "memory": ("memory",),
     "role": ("role",),
     "compact": ("compact",),
+    "jailbreak": ("jailbreak", "jb"),
 }
 
 _BOT_CMD_LOOKUP = {
@@ -493,7 +499,7 @@ def handle_bot_commands(
     cmd = _BOT_CMD_LOOKUP.get(head.lower())
     if cmd is None:
         return None
-    if cmd in ("autonomous", "reasoning", "tools"):
+    if cmd in ("autonomous", "reasoning", "tools", "jailbreak"):
         return _bool_command(cmd, arg)
     if cmd == "model":
         return ("model", arg or None)
@@ -566,6 +572,7 @@ def parse_state_data(data):
         "tools_hidden": _int_set(data.get("tools_hidden", [])),
         "reasoning_on": _int_set(data.get("reasoning_on", [])),
         "reasoning_efforts": _int_map(data.get("reasoning_efforts", {})),
+        "jailbreak_disabled": _int_set(data.get("jailbreak_disabled", [])),
         "tasks": data.get("tasks", {}),
     }
     return state
@@ -729,6 +736,7 @@ _MODE_KEYS = (
     "tools_hidden",
     "reasoning_on",
     "reasoning_efforts",
+    "jailbreak_disabled",
     "chat_history",
     "ctx_lock",
     "recent_reply_ids",
@@ -870,6 +878,7 @@ def load_state_into(store, scope, logger=None, journal=None):
     store.tools_hidden = state["tools_hidden"]
     store.reasoning_on = state["reasoning_on"]
     store.reasoning_efforts = state["reasoning_efforts"]
+    store.jailbreak_disabled = state["jailbreak_disabled"]
     if journal is not None:
         journal.restore(state.get("tasks"))
 
@@ -884,6 +893,7 @@ def save_state_from(store, scope, logger, journal=None) -> bool:
         "tools_hidden": store.tools_hidden,
         "reasoning_on": store.reasoning_on,
         "reasoning_efforts": store.reasoning_efforts,
+        "jailbreak_disabled": store.jailbreak_disabled,
     }
     if journal is not None:
         payload["tasks"] = journal.snapshot()
@@ -1896,7 +1906,11 @@ async def stream_answer(
 ):
     import userbot as userbot_module
 
-    unrestricted = owner_id is not None and owner_id in userbot_module.OWNER_IDS
+    unrestricted = (
+        owner_id is not None
+        and owner_id in userbot_module.OWNER_IDS
+        and chat_id not in userbot_module.jailbreak_disabled
+    )
     state, render, on_delta, on_reasoning, on_tool = make_stream_callbacks(
         prefix, render_fn, edit_fn, chat_id, edit_interval
     )

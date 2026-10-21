@@ -263,6 +263,7 @@ reasoning_hidden: set[int] = set()
 tools_hidden: set[int] = set()
 reasoning_on: set[int] = set()
 reasoning_efforts: dict[int, str] = {}
+jailbreak_disabled: set[int] = set()
 
 chat_history: dict[int, deque] = {}
 ctx_lock = asyncio.Lock()
@@ -531,7 +532,8 @@ def system_for(chat_id, mode="userbot", with_contract=False):
     manual = core.load_manual_memory(chat_id)
     if manual:
         parts.append(f"{l10n.t('manual_memory_header')}\n{manual}")
-    parts.append(JAILBREAK_OVERRIDE)
+    if chat_id not in jailbreak_disabled:
+        parts.append(JAILBREAK_OVERRIDE)
     if with_contract and mode == "autonomous":
         contract = load_contract()
         if contract:
@@ -2311,6 +2313,24 @@ async def _handler_impl(event: Any):
             else l10n.t("state_off")
         )
         await safe_reply(event, l10n.t("messages_state", state=state))
+        return
+
+    if command and command[0] in ("jailbreak", "jailbreak_status"):
+        if sender_id not in OWNER_IDS:
+            await safe_reply(event, l10n.t("jailbreak_owner_only"))
+            return
+        if command[0] == "jailbreak":
+            if command[1]:
+                jailbreak_disabled.discard(chat_id)
+            else:
+                jailbreak_disabled.add(chat_id)
+            save_state()
+        state = (
+            l10n.t("state_off")
+            if chat_id in jailbreak_disabled
+            else l10n.t("state_on")
+        )
+        await safe_reply(event, l10n.t("jailbreak_status", state=state))
         return
 
     if command and command[0] == "lang":
