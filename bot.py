@@ -1309,6 +1309,19 @@ def _settings_rows(chat_id, is_private=None) -> InlineKeyboardMarkup:
                 callback_data="settings:tools",
             )
         ],
+        [
+            InlineKeyboardButton(
+                text=l10n.t(
+                    "btn_jailbreak",
+                    state=(
+                        l10n.t("state_off")
+                        if chat_id in userbot.jailbreak_disabled
+                        else l10n.t("state_on")
+                    ),
+                ),
+                callback_data="settings:jailbreak",
+            )
+        ],
     ]
     if private:
         rows.append(
@@ -1509,6 +1522,12 @@ async def _callback_handler_impl(event: Any):
         if chat_id not in autonomous_chats:
             SESSIONS.cancel(chat_id, reason=core.CANCEL_MODE_OFF, logger=logger)
         await userbot.refresh_contract()
+    elif action == "jailbreak":
+        if chat_id in userbot.jailbreak_disabled:
+            userbot.jailbreak_disabled.discard(chat_id)
+        else:
+            userbot.jailbreak_disabled.add(chat_id)
+        save_state()
     elif action == "clear":
         limit = core.history_limit(
             chat_id,

@@ -1390,6 +1390,7 @@ def get_help_text() -> str:
             l10n.t("trigger_effort_cmd"),
             l10n.t("trigger_tools_cmd"),
             l10n.t("trigger_prompt_cmd"),
+            l10n.t("trigger_jailbreak_cmd"),
             l10n.t("trigger_settings_cmd"),
             l10n.t("trigger_memory_cmd"),
             l10n.t("trigger_role_cmd"),
