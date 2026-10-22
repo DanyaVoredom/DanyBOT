@@ -562,6 +562,14 @@ def settings_report(chat_id):
     messages_state = (
         l10n.t("state_on") if chat_id in messages_chats else l10n.t("state_off")
     )
+    jailbreak_state = (
+        l10n.t("state_off")
+        if chat_id in jailbreak_disabled
+        else l10n.t("state_on")
+    )
+    ignored_state = (
+        l10n.t("state_on") if chat_id in ignored_chats else l10n.t("state_off")
+    )
     return (
         f"{l10n.t('settings_title')}\n"
         f"{l10n.t('model_label')}: {current}\n"
@@ -570,6 +578,8 @@ def settings_report(chat_id):
         f"{l10n.t('effort_label')}: {effort}\n"
         f"{l10n.t('tools_label')}: {tools_state}\n"
         f"{l10n.t('messages_state', state=messages_state)}\n"
+        f"{l10n.t('jailbreak_label')}: {jailbreak_state}\n"
+        f"{l10n.t('ignored_label')}: {ignored_state}\n"
         f"{l10n.t('context_label')}: {ctx_len}/{limit}"
     )
 
