@@ -142,6 +142,20 @@ def _menu_commands(lang: str | None = None) -> list[BotCommand]:
         BotCommand(command="switch", description=l10n.t("cmd_switch", lang)),
         BotCommand(command="kill", description=l10n.t("cmd_kill", lang)),
         BotCommand(command="tasks", description=l10n.t("cmd_tasks", lang)),
+        BotCommand(command="clear", description=l10n.t("cmd_clear", lang)),
+        BotCommand(command="model", description=l10n.t("cmd_model", lang)),
+        BotCommand(command="models", description=l10n.t("cmd_models", lang)),
+        BotCommand(command="autonomous", description=l10n.t("cmd_autonomous", lang)),
+        BotCommand(command="reasoning", description=l10n.t("cmd_reasoning", lang)),
+        BotCommand(command="reasoning_api", description=l10n.t("cmd_reasoning_api", lang)),
+        BotCommand(command="effort", description=l10n.t("cmd_effort", lang)),
+        BotCommand(command="tools", description=l10n.t("cmd_tools", lang)),
+        BotCommand(command="prompt", description=l10n.t("cmd_prompt", lang)),
+        BotCommand(command="compact", description=l10n.t("cmd_compact", lang)),
+        BotCommand(command="jailbreak", description=l10n.t("cmd_jailbreak", lang)),
+        BotCommand(command="ignore", description=l10n.t("cmd_ignore", lang)),
+        BotCommand(command="unignore", description=l10n.t("cmd_unignore", lang)),
+        BotCommand(command="messages", description=l10n.t("cmd_messages", lang)),
     ]
 
 
