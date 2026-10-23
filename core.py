@@ -1533,7 +1533,7 @@ CANCEL_SHUTDOWN = "shutdown"
 # Сколько секунд при остановке ждём завершения активных запросов, прежде чем
 # оборвать их. Авторелоад (перезапуск при обновлении кода) тогда не убивает
 # запрос на середине, если он успевает завершиться.
-SHUTDOWN_GRACE = max(0.0, _env_float("SHUTDOWN_GRACE", 60.0))
+SHUTDOWN_GRACE = max(0.0, _env_float("SHUTDOWN_GRACE", 5.0))
 
 
 async def _run_after(coro, previous):
