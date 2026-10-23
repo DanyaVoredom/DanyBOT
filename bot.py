@@ -137,6 +137,11 @@ def _menu_commands(lang: str | None = None) -> list[BotCommand]:
         BotCommand(command="help", description=l10n.t("cmd_help", lang)),
         BotCommand(command="settings", description=l10n.t("cmd_settings", lang)),
         BotCommand(command="lang", description=l10n.t("cmd_lang", lang)),
+        BotCommand(command="new", description=l10n.t("cmd_new", lang)),
+        BotCommand(command="chats", description=l10n.t("cmd_chats", lang)),
+        BotCommand(command="switch", description=l10n.t("cmd_switch", lang)),
+        BotCommand(command="kill", description=l10n.t("cmd_kill", lang)),
+        BotCommand(command="tasks", description=l10n.t("cmd_tasks", lang)),
     ]
 
 
