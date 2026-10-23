@@ -259,9 +259,9 @@ model_overrides: dict[int, str] = {}
 autonomous_chats: set[int] = set()
 ignored_chats: set[int] = set()
 messages_chats: set[int] = set()
-reasoning_hidden: set[int] = set()
-tools_hidden: set[int] = set()
-reasoning_on: set[int] = set()
+reasoning_shown: set[int] = set()
+tools_shown: set[int] = set()
+reasoning_off: set[int] = set()
 reasoning_efforts: dict[int, str] = {}
 jailbreak_disabled: set[int] = set()
 
@@ -538,17 +538,17 @@ def settings_report(chat_id):
     ctx_len = len(chat_history.get(chat_id, deque()))
     limit = DM_HISTORY_LIMIT if chat_id > 0 else GROUP_HISTORY_LIMIT
     reasoning_state = (
-        l10n.t("state_hidden")
-        if chat_id in reasoning_hidden
-        else l10n.t("state_visible")
+        l10n.t("state_visible")
+        if chat_id in reasoning_shown
+        else l10n.t("state_hidden")
     )
     tools_state = (
-        l10n.t("state_hidden") if chat_id in tools_hidden else l10n.t("state_visible")
+        l10n.t("state_visible") if chat_id in tools_shown else l10n.t("state_hidden")
     )
-    api_state = l10n.t("state_on") if chat_id in reasoning_on else l10n.t("state_off")
+    api_state = l10n.t("state_off") if chat_id in reasoning_off else l10n.t("state_on")
     effort = (
         reasoning_efforts.get(chat_id, DEFAULT_REASONING_EFFORT)
-        if chat_id in reasoning_on
+        if chat_id not in reasoning_off
         else l10n.t("state_off")
     )
     messages_state = (
@@ -711,9 +711,9 @@ def _is_stream_truncation(exc: BaseException) -> bool:
 
 PROMPT_CACHE_ENABLED = _env_bool("PROMPT_CACHE_ENABLED", True)
 REASONING_EFFORTS = ("low", "medium", "high", "max")
-DEFAULT_REASONING_EFFORT = _env_str("DEFAULT_REASONING_EFFORT", "medium").lower()
+DEFAULT_REASONING_EFFORT = _env_str("DEFAULT_REASONING_EFFORT", "max").lower()
 if DEFAULT_REASONING_EFFORT not in REASONING_EFFORTS:
-    DEFAULT_REASONING_EFFORT = "medium"
+    DEFAULT_REASONING_EFFORT = "max"
 
 
 def next_reasoning_effort(current: str) -> str:
@@ -725,7 +725,7 @@ def next_reasoning_effort(current: str) -> str:
 
 
 def reasoning_effort_for(chat_id):
-    if chat_id not in reasoning_on:
+    if chat_id in reasoning_off:
         return None
     return reasoning_efforts.get(chat_id, DEFAULT_REASONING_EFFORT)
 
@@ -1207,7 +1207,7 @@ async def _resume_after_background(chat_id, prompt, sender_id) -> None:
                 prefix=f"{model}:\n\n",
                 self_edit_id=None,
                 render_fn=core.make_render(
-                    render_response, reasoning_hidden, tools_hidden, chat_id
+                    render_response, reasoning_shown, tools_shown, chat_id
                 ),
                 edit_fn=edit_text,
                 reply_fn=safe_reply,
@@ -2352,7 +2352,7 @@ async def _handler_impl(event: Any):
             await safe_reply(event, l10n.t("toggle_owner_only"))
             return
         text_out, changed = core.apply_visibility_command(
-            command, chat_id, reasoning_hidden, tools_hidden
+            command, chat_id, reasoning_shown, tools_shown
         )
         if changed:
             save_state()
@@ -2365,16 +2365,16 @@ async def _handler_impl(event: Any):
             return
         if command[0].endswith("_status"):
             state = (
-                l10n.t("state_on") if chat_id in reasoning_on else l10n.t("state_off")
+                l10n.t("state_off") if chat_id in reasoning_off else l10n.t("state_on")
             )
             await safe_reply(event, f"{l10n.t('reasoning_api_label')}: {state}")
             return
         if command[1]:
-            reasoning_on.add(chat_id)
+            reasoning_off.discard(chat_id)
         else:
-            reasoning_on.discard(chat_id)
+            reasoning_off.add(chat_id)
         save_state()
-        state = l10n.t("state_on") if chat_id in reasoning_on else l10n.t("state_off")
+        state = l10n.t("state_off") if chat_id in reasoning_off else l10n.t("state_on")
         await safe_reply(event, f"{l10n.t('reasoning_api_label')}: {state}")
         return
 
@@ -2634,7 +2634,7 @@ async def _handler_impl(event: Any):
                 prefix=prefix,
                 self_edit_id=self_edit_id,
                 render_fn=core.make_render(
-                    render_response, reasoning_hidden, tools_hidden, chat_id
+                    render_response, reasoning_shown, tools_shown, chat_id
                 ),
                 edit_fn=edit_text,
                 reply_fn=safe_reply,

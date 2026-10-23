@@ -60,9 +60,9 @@ model_overrides: dict[int, str] = {}
 autonomous_chats: set[int] = set()
 ignored_chats: set[int] = set()
 messages_chats: set[int] = set()
-reasoning_hidden: set[int] = set()
-tools_hidden: set[int] = set()
-reasoning_on: set[int] = set()
+reasoning_shown: set[int] = set()
+tools_shown: set[int] = set()
+reasoning_off: set[int] = set()
 reasoning_efforts: dict[int, str] = {}
 business_connections: dict[str, int] = {}
 
@@ -733,7 +733,7 @@ async def _resume_after_background(chat_id, sender_id) -> None:
                 prefix="",
                 self_edit_id=None,
                 render_fn=core.make_render(
-                    userbot.render_response, reasoning_hidden, tools_hidden, chat_id
+                    userbot.render_response, reasoning_shown, tools_shown, chat_id
                 ),
                 edit_fn=edit_text,
                 reply_fn=safe_reply,
@@ -992,16 +992,16 @@ async def _handler_impl(event: Any):
             return
         if command[0].endswith("_status"):
             state = (
-                l10n.t("state_on") if chat_id in reasoning_on else l10n.t("state_off")
+                l10n.t("state_off") if chat_id in reasoning_off else l10n.t("state_on")
             )
             await safe_reply(event, f"{l10n.t('reasoning_api_label')}: {state}")
             return
         if command[1]:
-            reasoning_on.add(chat_id)
+            reasoning_off.discard(chat_id)
         else:
-            reasoning_on.discard(chat_id)
+            reasoning_off.add(chat_id)
         save_state()
-        state = l10n.t("state_on") if chat_id in reasoning_on else l10n.t("state_off")
+        state = l10n.t("state_off") if chat_id in reasoning_off else l10n.t("state_on")
         await safe_reply(event, f"{l10n.t('reasoning_api_label')}: {state}")
         return
 
@@ -1035,7 +1035,7 @@ async def _handler_impl(event: Any):
             await safe_reply(event, l10n.t("toggle_owner_only"))
             return
         text_out, changed = core.apply_visibility_command(
-            command, chat_id, reasoning_hidden, tools_hidden
+            command, chat_id, reasoning_shown, tools_shown
         )
         if changed:
             save_state()
@@ -1212,7 +1212,7 @@ async def _handler_impl(event: Any):
                 prefix=prefix,
                 self_edit_id=self_edit_id,
                 render_fn=core.make_render(
-                    userbot.render_response, reasoning_hidden, tools_hidden, chat_id
+                    userbot.render_response, reasoning_shown, tools_shown, chat_id
                 ),
                 edit_fn=edit_text,
                 reply_fn=safe_reply,
@@ -1291,7 +1291,7 @@ def _settings_rows(chat_id, is_private=None) -> InlineKeyboardMarkup:
             InlineKeyboardButton(
                 text=l10n.t(
                     "btn_reasoning",
-                    state=_state_label(chat_id, reasoning_hidden),
+                    state=_state_label(chat_id, reasoning_shown),
                 ),
                 callback_data="settings:reasoning",
             )
@@ -1300,7 +1300,7 @@ def _settings_rows(chat_id, is_private=None) -> InlineKeyboardMarkup:
             InlineKeyboardButton(
                 text=l10n.t(
                     "btn_reasoning_api",
-                    state=_on_off_label(chat_id, reasoning_on),
+                    state=_off_on_label(chat_id, reasoning_off),
                 ),
                 callback_data="settings:reasoning_api",
             )
@@ -1313,7 +1313,7 @@ def _settings_rows(chat_id, is_private=None) -> InlineKeyboardMarkup:
         ],
         [
             InlineKeyboardButton(
-                text=l10n.t("btn_tools", state=_state_label(chat_id, tools_hidden)),
+                text=l10n.t("btn_tools", state=_state_label(chat_id, tools_shown)),
                 callback_data="settings:tools",
             )
         ],
@@ -1423,12 +1423,16 @@ def _current_model_label(chat_id):
     return model_overrides.get(chat_id, userbot.DANYAPI_MODEL)
 
 
-def _state_label(chat_id, hidden) -> str:
-    return l10n.t("state_hidden") if chat_id in hidden else l10n.t("state_visible")
+def _state_label(chat_id, shown) -> str:
+    return l10n.t("state_visible") if chat_id in shown else l10n.t("state_hidden")
 
 
 def _on_off_label(chat_id, active) -> str:
     return l10n.t("state_on") if chat_id in active else l10n.t("state_off")
+
+
+def _off_on_label(chat_id, disabled) -> str:
+    return l10n.t("state_off") if chat_id in disabled else l10n.t("state_on")
 
 
 def _reasoning_effort_label(chat_id) -> str:
@@ -1436,7 +1440,7 @@ def _reasoning_effort_label(chat_id) -> str:
 
 
 def _reasoning_effort_for(chat_id):
-    if chat_id not in reasoning_on:
+    if chat_id in reasoning_off:
         return None
     return reasoning_efforts.get(chat_id, userbot.DEFAULT_REASONING_EFFORT)
 
@@ -1514,10 +1518,10 @@ async def _callback_handler_impl(event: Any):
         await _answer(event, l10n.t("settings_owner_only"), alert=True)
         return
     if action == "reasoning":
-        await _toggle(chat_id, reasoning_hidden)
+        await _toggle(chat_id, reasoning_shown)
         save_state()
     elif action == "reasoning_api":
-        await _toggle(chat_id, reasoning_on)
+        await _toggle(chat_id, reasoning_off)
         save_state()
     elif action == "effort":
         async with ctx_lock:
@@ -1526,7 +1530,7 @@ async def _callback_handler_impl(event: Any):
             )
         save_state()
     elif action == "tools":
-        await _toggle(chat_id, tools_hidden)
+        await _toggle(chat_id, tools_shown)
         save_state()
     elif action == "autonomous":
         if not event.is_private:

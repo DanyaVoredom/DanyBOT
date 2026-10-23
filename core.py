@@ -217,26 +217,26 @@ VISIBILITY_LABELS = {
 }
 
 
-def apply_visibility_command(command, chat_id, reasoning_hidden, tools_hidden):
+def apply_visibility_command(command, chat_id, reasoning_shown, tools_shown):
     base = command[0].split("_")[0]
-    target = reasoning_hidden if base == "reasoning" else tools_hidden
+    target = reasoning_shown if base == "reasoning" else tools_shown
     label_key = VISIBILITY_LABELS[base]
     label = l10n.t(label_key)
     if command[0].endswith("_status"):
-        state = l10n.t("vis_hidden") if chat_id in target else l10n.t("vis_shown")
+        state = l10n.t("vis_shown") if chat_id in target else l10n.t("vis_hidden")
         return (f"{label}: {state}", False)
     if command[1]:
-        target.discard(chat_id)
+        target.add(chat_id)
         state = l10n.t("vis_shown")
     else:
-        target.add(chat_id)
+        target.discard(chat_id)
         state = l10n.t("vis_hidden")
     return (f"{label}: {state}", True)
 
 
-def make_render(render_fn, reasoning_hidden, tools_hidden, chat_id):
-    show_reasoning = chat_id not in reasoning_hidden
-    show_tools = chat_id not in tools_hidden
+def make_render(render_fn, reasoning_shown, tools_shown, chat_id):
+    show_reasoning = chat_id in reasoning_shown
+    show_tools = chat_id in tools_shown
 
     def render(prefix, reasoning_parts, tool_parts, answer):
         return render_fn(
@@ -558,17 +558,49 @@ def _int_set(raw) -> set[int]:
     return out
 
 
+def _migrate_inverted(data, shown_key, off_key, old_hidden_key, old_on_key=None):
+    if shown_key in data or off_key in data:
+        return _int_set(data.get(shown_key, [])), _int_set(data.get(off_key, []))
+    known = set()
+    for key in (
+        "model_overrides",
+        "autonomous_chats",
+        "ignored_chats",
+        "messages_chats",
+        "reasoning_hidden",
+        "tools_hidden",
+        "reasoning_on",
+        "reasoning_efforts",
+        "jailbreak_disabled",
+    ):
+        value = data.get(key)
+        if isinstance(value, dict):
+            known.update(_int_map(value))
+        else:
+            known.update(_int_set(value))
+    shown = known - _int_set(data.get(old_hidden_key, []))
+    if old_on_key is None:
+        return shown, set()
+    return shown, known - _int_set(data.get(old_on_key, []))
+
+
 def parse_state_data(data):
     if not isinstance(data, dict):
         raise TypeError("state must be an object")
+    reasoning_shown, reasoning_off = _migrate_inverted(
+        data, "reasoning_shown", "reasoning_off", "reasoning_hidden", "reasoning_on"
+    )
+    tools_shown, _ = _migrate_inverted(
+        data, "tools_shown", "tools_shown", "tools_hidden"
+    )
     state = {
         "model_overrides": _int_map(data.get("model_overrides", {})),
         "autonomous_chats": _int_set(data.get("autonomous_chats", [])),
         "ignored_chats": _int_set(data.get("ignored_chats", [])),
         "messages_chats": _int_set(data.get("messages_chats", [])),
-        "reasoning_hidden": _int_set(data.get("reasoning_hidden", [])),
-        "tools_hidden": _int_set(data.get("tools_hidden", [])),
-        "reasoning_on": _int_set(data.get("reasoning_on", [])),
+        "reasoning_shown": reasoning_shown,
+        "tools_shown": tools_shown,
+        "reasoning_off": reasoning_off,
         "reasoning_efforts": _int_map(data.get("reasoning_efforts", {})),
         "jailbreak_disabled": _int_set(data.get("jailbreak_disabled", [])),
         "tasks": data.get("tasks", {}),
@@ -654,9 +686,9 @@ def _state_payload(state) -> str:
         "autonomous_chats": sorted(state.get("autonomous_chats", [])),
         "ignored_chats": sorted(state.get("ignored_chats", [])),
         "messages_chats": sorted(state.get("messages_chats", [])),
-        "reasoning_hidden": sorted(state.get("reasoning_hidden", [])),
-        "tools_hidden": sorted(state.get("tools_hidden", [])),
-        "reasoning_on": sorted(state.get("reasoning_on", [])),
+        "reasoning_shown": sorted(state.get("reasoning_shown", [])),
+        "tools_shown": sorted(state.get("tools_shown", [])),
+        "reasoning_off": sorted(state.get("reasoning_off", [])),
         "reasoning_efforts": {
             str(k): v for k, v in state.get("reasoning_efforts", {}).items()
         },
@@ -730,9 +762,9 @@ _MODE_KEYS = (
     "autonomous_chats",
     "ignored_chats",
     "messages_chats",
-    "reasoning_hidden",
-    "tools_hidden",
-    "reasoning_on",
+    "reasoning_shown",
+    "tools_shown",
+    "reasoning_off",
     "reasoning_efforts",
     "jailbreak_disabled",
     "chat_history",
@@ -872,9 +904,9 @@ def load_state_into(store, scope, logger=None, journal=None):
     store.autonomous_chats = state["autonomous_chats"]
     store.ignored_chats = state["ignored_chats"]
     store.messages_chats = state["messages_chats"]
-    store.reasoning_hidden = state["reasoning_hidden"]
-    store.tools_hidden = state["tools_hidden"]
-    store.reasoning_on = state["reasoning_on"]
+    store.reasoning_shown = state["reasoning_shown"]
+    store.tools_shown = state["tools_shown"]
+    store.reasoning_off = state["reasoning_off"]
     store.reasoning_efforts = state["reasoning_efforts"]
     store.jailbreak_disabled = state["jailbreak_disabled"]
     if journal is not None:
@@ -887,9 +919,9 @@ def save_state_from(store, scope, logger, journal=None) -> bool:
         "autonomous_chats": store.autonomous_chats,
         "ignored_chats": store.ignored_chats,
         "messages_chats": store.messages_chats,
-        "reasoning_hidden": store.reasoning_hidden,
-        "tools_hidden": store.tools_hidden,
-        "reasoning_on": store.reasoning_on,
+        "reasoning_shown": store.reasoning_shown,
+        "tools_shown": store.tools_shown,
+        "reasoning_off": store.reasoning_off,
         "reasoning_efforts": store.reasoning_efforts,
         "jailbreak_disabled": store.jailbreak_disabled,
     }
@@ -1138,6 +1170,25 @@ def history_for(chat_history, chat_id, limit) -> deque:
     return fresh
 
 
+HISTORY_CHAR_LIMIT = max(1000, _env_int("HISTORY_CHAR_LIMIT", 10000))
+
+
+def trim_messages(messages, char_limit=None):
+    limit = HISTORY_CHAR_LIMIT if char_limit is None else char_limit
+    if limit <= 0:
+        return list(messages)
+    kept = []
+    total = 0
+    for item in reversed(messages):
+        size = len(str(item.get("content", "")))
+        if kept and total + size > limit:
+            break
+        kept.append(item)
+        total += size
+    kept.reverse()
+    return kept
+
+
 def handle_command_state(
     command,
     chat_id,
@@ -1276,8 +1327,8 @@ async def prepare_messages(
         chat_id, is_private, dm_limit, group_limit, unbounded=unbounded
     )
     async with store.ctx_lock:
-        hist = history_for(store.chat_history, chat_id, limit)
-        return [{"role": "system", "content": system_fn(chat_id)}, *list(hist)]
+        hist = list(history_for(store.chat_history, chat_id, limit))
+    return [{"role": "system", "content": system_fn(chat_id)}, *trim_messages(hist)]
 
 
 def is_own_cancellation() -> bool:
