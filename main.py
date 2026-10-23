@@ -50,7 +50,8 @@ async def _flush_savers():
 async def run():
     userbot.load_state()
     userbot.load_history()
-    await userbot.refresh_models()
+    with contextlib.suppress(Exception, asyncio.CancelledError):
+        await asyncio.wait_for(userbot.refresh_models(), timeout=10)
 
     if not userbot.OWNER_IDS:
         logger.error(
@@ -122,10 +123,10 @@ async def run():
                 task.cancel()
         with contextlib.suppress(Exception, asyncio.CancelledError):
             await asyncio.gather(*all_tasks, return_exceptions=True)
-        await _let_sessions_finish(core.SHUTDOWN_GRACE)
         for cleanup in (userbot.disconnect_quietly, bot.disconnect_quietly):
             with contextlib.suppress(Exception, asyncio.CancelledError):
                 await cleanup()
+        await _let_sessions_finish(core.SHUTDOWN_GRACE)
         await _flush_savers()
         logger.info("Завершено / Stopped.")
 

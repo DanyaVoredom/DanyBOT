@@ -1733,7 +1733,7 @@ async def business_connection_handler(event: Any) -> None:
 
 async def _proxy_candidates():
     try:
-        return await proxies.get_proxy_candidates(limit=40)
+        return await proxies.get_proxy_candidates(limit=5)
     except (OSError, ValueError, TypeError, RuntimeError) as exc:
         logger.warning("Бот: не удалось получить прокси: %r", exc)
         return []
@@ -1824,7 +1824,7 @@ async def start_bot():
     await client.poll()
 
 
-async def disconnect_quietly(timeout=10):
+async def disconnect_quietly(timeout=3):
     SESSIONS.cancel_all(reason=core.CANCEL_SHUTDOWN, logger=logger)
     await SESSIONS.drain(timeout)
     with contextlib.suppress(Exception):
