@@ -25,6 +25,34 @@ TRIGGER_ALIASES = (
     ".ai",
 )
 
+THREAD_SEP = ":"
+
+
+def thread_key(chat_id, thread_id):
+    if not thread_id:
+        return chat_id
+    return (int(chat_id), int(thread_id))
+
+
+def key_to_text(key) -> str:
+    if isinstance(key, tuple):
+        return f"{key[0]}{THREAD_SEP}{key[1]}"
+    return str(key)
+
+
+def text_to_key(text):
+    raw = str(text)
+    if THREAD_SEP in raw:
+        left, right = raw.split(THREAD_SEP, 1)
+        try:
+            return (int(left), int(right))
+        except (TypeError, ValueError):
+            return None
+    try:
+        return int(raw)
+    except (TypeError, ValueError):
+        return None
+
 AUTO_ON_WORDS = ("on", "1", "true", "yes")
 AUTO_OFF_WORDS = ("off", "0", "false", "no")
 
@@ -235,6 +263,7 @@ def apply_visibility_command(command, chat_id, reasoning_shown, tools_shown):
 
 
 def make_render(render_fn, reasoning_shown, tools_shown, chat_id):
+    chat_id = base_chat(chat_id)
     show_reasoning = chat_id in reasoning_shown
     show_tools = chat_id in tools_shown
 
@@ -398,6 +427,11 @@ SUB_ALIASES = {
     "jailbreak": ("jailbreak", "jb"),
     "compact": ("compact",),
     "autonomous": ("autonomous", "agent"),
+    "new": ("new", "thread"),
+    "chats": ("chats", "threads"),
+    "switch": ("switch", "use"),
+    "kill": ("kill",),
+    "tasks": ("tasks",),
 }
 
 _SUB_LOOKUP = {
@@ -451,6 +485,8 @@ def handle_commands(text) -> tuple[str, Any] | None:
         return ("lang", arg or None)
     if cmd == "effort":
         return ("effort", arg or None)
+    if cmd in ("new", "switch", "kill", "chats", "tasks"):
+        return (cmd, arg or None)
     return (cmd, None)
 
 
@@ -473,6 +509,11 @@ BOT_COMMANDS = {
     "ignore": ("ignore",),
     "unignore": ("unignore",),
     "messages": ("messages",),
+    "new": ("new", "thread"),
+    "chats": ("chats", "threads"),
+    "switch": ("switch", "use"),
+    "kill": ("kill",),
+    "tasks": ("tasks",),
 }
 
 _BOT_CMD_LOOKUP = {
@@ -507,8 +548,8 @@ def handle_bot_commands(
         return ("lang", arg or None)
     if cmd == "effort":
         return ("effort", arg or None)
-    if cmd == "models":
-        return ("models", None)
+    if cmd in ("models", "chats", "tasks", "new", "switch", "kill"):
+        return (cmd, arg or None)
     if cmd == "start":
         return ("help", None)
     return (cmd, None)
@@ -532,6 +573,75 @@ def models_text(current: str, models) -> str:
     if current not in models:
         parts.append(f"- {current} ({l10n.t('current_marker')})")
     return "\n".join(parts)
+
+
+def _int_int_map(raw) -> dict[int, int]:
+    out: dict[int, int] = {}
+    if not isinstance(raw, dict):
+        return out
+    for key, value in raw.items():
+        try:
+            out[int(key)] = int(value)
+        except (TypeError, ValueError):
+            continue
+    return out
+
+
+def _threads_map(raw) -> dict[int, dict[int, dict]]:
+    out: dict[int, dict[int, dict]] = {}
+    if not isinstance(raw, dict):
+        return out
+    for key, value in raw.items():
+        try:
+            base = int(key)
+        except (TypeError, ValueError):
+            continue
+        if not isinstance(value, dict):
+            continue
+        items: dict[int, dict] = {}
+        for tkey, item in value.items():
+            try:
+                tid = int(tkey)
+            except (TypeError, ValueError):
+                continue
+            if not isinstance(item, dict):
+                continue
+            items[tid] = {
+                "name": str(item.get("name", ""))[:40],
+                "created": _safe_float(item.get("created")),
+            }
+        out[base] = items
+    return out
+
+
+def thread_name(threads, chat_id, thread_id) -> str:
+    item = (threads.get(chat_id) or {}).get(thread_id) or {}
+    return str(item.get("name", ""))
+
+
+def thread_label(threads, chat_id, thread_id) -> str:
+    if not thread_id:
+        return ""
+    return thread_name(threads, chat_id, thread_id) or str(thread_id)
+
+
+def new_thread(threads, chat_id, name="") -> int:
+    items = threads.setdefault(chat_id, {})
+    tid = 1
+    while tid in items:
+        tid += 1
+    items[tid] = {"name": str(name or tid)[:40], "created": time.time()}
+    return tid
+
+
+def drop_thread(threads, chat_id, thread_id) -> bool:
+    items = threads.get(chat_id) or {}
+    if thread_id not in items:
+        return False
+    items.pop(thread_id, None)
+    if not items:
+        threads.pop(chat_id, None)
+    return True
 
 
 def _int_map(raw) -> dict[int, str]:
@@ -604,6 +714,9 @@ def parse_state_data(data):
         "reasoning_efforts": _int_map(data.get("reasoning_efforts", {})),
         "jailbreak_disabled": _int_set(data.get("jailbreak_disabled", [])),
         "tasks": data.get("tasks", {}),
+        "threads": _threads_map(data.get("threads", {})),
+        "active_threads": _int_int_map(data.get("active_threads", {})),
+        "thread_seq": _safe_int(data.get("thread_seq", 0)),
     }
     return state
 
@@ -695,6 +808,14 @@ def _state_payload(state) -> str:
     }
     if state.get("tasks"):
         data["tasks"] = state["tasks"]
+    if state.get("threads"):
+        data["threads"] = state["threads"]
+    if state.get("active_threads"):
+        data["active_threads"] = {
+            str(k): int(v) for k, v in state["active_threads"].items()
+        }
+    if state.get("thread_seq"):
+        data["thread_seq"] = int(state["thread_seq"])
     return json.dumps(data, ensure_ascii=False, separators=(",", ":"))
 
 
@@ -733,13 +854,13 @@ def load_history_data(raw, dm_limit, group_limit):
         return None
     history = {}
     for key, value in data.items():
-        try:
-            chat_id = int(key)
-        except (ValueError, TypeError):
+        chat_id = text_to_key(key)
+        if chat_id is None:
             continue
         if not isinstance(value, (list, tuple)):
             continue
-        limit = dm_limit if chat_id > 0 else group_limit
+        base = base_chat(chat_id)
+        limit = dm_limit if base > 0 else group_limit
         history[chat_id] = deque(value, maxlen=limit)
     return history
 
@@ -752,7 +873,7 @@ def load_history_from(scope, dm_limit, group_limit):
 
 
 def save_history_to(scope, history) -> bool:
-    data = {str(k): list(v) for k, v in history.items()}
+    data = {key_to_text(k): list(v) for k, v in history.items()}
     payload = json.dumps(data, ensure_ascii=False, separators=(",", ":"))
     return storage.save_blob(scope, payload)
 
@@ -767,6 +888,9 @@ _MODE_KEYS = (
     "reasoning_off",
     "reasoning_efforts",
     "jailbreak_disabled",
+    "threads",
+    "active_threads",
+    "thread_seq",
     "chat_history",
     "ctx_lock",
     "recent_reply_ids",
@@ -909,6 +1033,9 @@ def load_state_into(store, scope, logger=None, journal=None):
     store.reasoning_off = state["reasoning_off"]
     store.reasoning_efforts = state["reasoning_efforts"]
     store.jailbreak_disabled = state["jailbreak_disabled"]
+    store.threads = state.get("threads", {})
+    store.active_threads = state.get("active_threads", {})
+    store.thread_seq = state.get("thread_seq", 0)
     if journal is not None:
         journal.restore(state.get("tasks"))
 
@@ -924,6 +1051,9 @@ def save_state_from(store, scope, logger, journal=None) -> bool:
         "reasoning_off": store.reasoning_off,
         "reasoning_efforts": store.reasoning_efforts,
         "jailbreak_disabled": store.jailbreak_disabled,
+        "threads": store.threads,
+        "active_threads": store.active_threads,
+        "thread_seq": store.thread_seq,
     }
     if journal is not None:
         payload["tasks"] = journal.snapshot()
@@ -1154,9 +1284,14 @@ def check_cooldown(
     return False
 
 
+def base_chat(chat_id):
+    return chat_id[0] if isinstance(chat_id, tuple) else chat_id
+
+
 def history_limit(chat_id, is_private, dm_limit, group_limit, unbounded=False):
     if unbounded:
         return None
+    chat_id = base_chat(chat_id)
     private = chat_id > 0 if is_private is None else bool(is_private)
     return dm_limit if private else group_limit
 

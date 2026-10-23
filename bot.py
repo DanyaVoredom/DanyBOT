@@ -65,6 +65,9 @@ tools_shown: set[int] = set()
 reasoning_off: set[int] = set()
 reasoning_efforts: dict[int, str] = {}
 business_connections: dict[str, int] = {}
+threads: dict[int, dict[int, dict]] = {}
+active_threads: dict[int, int] = {}
+thread_seq: int = 0
 
 INLINE_MAX_LEN = userbot.INLINE_MAX_LEN
 INLINE_CACHE_TIME = userbot.INLINE_CACHE_TIME
@@ -595,6 +598,32 @@ def is_autonomous(chat_id):
     return chat_id in autonomous_chats
 
 
+def _thread_name(chat_id):
+    tid = active_threads.get(chat_id, 0)
+    if not tid:
+        return ""
+    return core.thread_label(threads, chat_id, tid)
+
+
+def _task_key(chat_id):
+    tid = active_threads.get(chat_id, 0)
+    return core.thread_key(chat_id, tid), tid
+
+
+def _threads_report(chat_id):
+    items = threads.get(chat_id) or {}
+    active = active_threads.get(chat_id, 0)
+    lines = [l10n.t("thread_list_title")]
+    if not items:
+        lines.append(l10n.t("thread_list_empty"))
+        return "\n".join(lines)
+    for tid in sorted(items):
+        name = core.thread_label(threads, chat_id, tid)
+        mark = l10n.t("thread_active_mark") if tid == active else ""
+        lines.append(f"{tid}. {name}{mark}")
+    return "\n".join(lines)
+
+
 def autonomous_active_for(sender_id, chat_id):
     return chat_id > 0 and chat_id in autonomous_chats and sender_id in userbot.OWNER_IDS
 
@@ -710,16 +739,17 @@ async def _resume_after_background(chat_id, sender_id) -> None:
     delivery: dict[str, bool] = {}
     progress: dict[str, str] = {"reason": ""}
     task_token: list[Any] = [None]
+    task_key, _thread_id = _task_key(chat_id) if autonomous else (chat_id, 0)
 
     def on_progress(rounds, calls_made, reason=""):
         if reason:
             progress["reason"] = reason
-        TASKS.progress(chat_id, rounds=rounds, tools=calls_made, token=task_token[0])
+        TASKS.progress(task_key, rounds=rounds, tools=calls_made, token=task_token[0])
 
     async def generate():
         prompt = str(messages[-1].get("content", "")) if messages else ""
         record = TASKS.begin(
-            chat_id, prompt, model=model, autonomous=autonomous, owner=is_owner
+            task_key, prompt, model=model, autonomous=autonomous, owner=is_owner
         )
         task_token[0] = record.get("token")
         try:
@@ -753,7 +783,7 @@ async def _resume_after_background(chat_id, sender_id) -> None:
             )
         except asyncio.CancelledError:
             TASKS.finish(
-                chat_id,
+                task_key,
                 core.TASK_INTERRUPTED,
                 reason=l10n.t("task_reason_interrupted"),
                 token=record.get("token"),
@@ -761,27 +791,27 @@ async def _resume_after_background(chat_id, sender_id) -> None:
             raise
         except BaseException as exc:
             TASKS.finish(
-                chat_id,
+                task_key,
                 core.TASK_FAILED,
                 reason=type(exc).__name__,
                 token=record.get("token"),
             )
             raise
         TASKS.finish(
-            chat_id,
+            task_key,
             core.TASK_STOPPED if progress["reason"] else core.TASK_DONE,
             reason=progress["reason"],
             token=record.get("token"),
         )
         if answer.strip():
             async with ctx_lock:
-                ahist = core.history_for(chat_history, chat_id, limit_ctx)
+                ahist = core.history_for(chat_history, task_key, limit_ctx)
                 ahist.append({"role": "assistant", "content": answer})
             HISTORY_SAVER.mark_dirty()
         return answer
 
     task = SESSIONS.start(
-        chat_id, generate(), logger=logger, scope="owner" if is_owner else "other"
+        task_key, generate(), logger=logger, scope="owner" if is_owner else "other"
     )
     try:
         await task
@@ -902,8 +932,77 @@ async def _handler_impl(event: Any):
             )
             return
         SESSIONS.cancel(chat_id, reason=core.CANCEL_MODE_OFF, logger=logger)
+        for tid in list(threads.get(chat_id) or {}):
+            SESSIONS.cancel(core.thread_key(chat_id, tid), reason=core.CANCEL_MODE_OFF, logger=logger)
         await safe_reply(event, l10n.t("autonomous_off_msg"))
         return
+
+    if command and command[0] in ("new", "chats", "switch", "kill", "tasks"):
+        if sender_id not in userbot.OWNER_IDS or not is_private:
+            await safe_reply(event, l10n.t("thread_owner_dm_only"))
+            return
+        if not is_autonomous(chat_id):
+            await safe_reply(event, l10n.t("thread_agent_only"))
+            return
+        arg = command[1] if len(command) > 1 else None
+        action = command[0]
+        if action == "new":
+            tid = core.new_thread(threads, chat_id, arg or "")
+            active_threads[chat_id] = tid
+            save_state()
+            await safe_reply(
+                event, l10n.t("thread_new", name=core.thread_label(threads, chat_id, tid))
+            )
+            return
+        if action == "chats":
+            await safe_reply(event, _threads_report(chat_id))
+            return
+        if action == "switch":
+            try:
+                tid = int(str(arg).strip())
+            except (TypeError, ValueError):
+                tid = 0
+            if tid not in (threads.get(chat_id) or {}):
+                await safe_reply(event, l10n.t("thread_unknown"))
+                return
+            active_threads[chat_id] = tid
+            save_state()
+            await safe_reply(
+                event, l10n.t("thread_switched", name=core.thread_label(threads, chat_id, tid))
+            )
+            return
+        if action == "kill":
+            try:
+                tid = int(str(arg).strip())
+            except (TypeError, ValueError):
+                tid = active_threads.get(chat_id, 0)
+            if not tid or tid not in (threads.get(chat_id) or {}):
+                await safe_reply(event, l10n.t("thread_kill_missing"))
+                return
+            key = core.thread_key(chat_id, tid)
+            SESSIONS.cancel(key, reason=core.CANCEL_MODE_OFF, logger=logger)
+            async with ctx_lock:
+                chat_history.pop(key, None)
+            core.drop_thread(threads, chat_id, tid)
+            if active_threads.get(chat_id) == tid:
+                active_threads[chat_id] = 0
+            save_state()
+            HISTORY_SAVER.mark_dirty()
+            await safe_reply(event, l10n.t("thread_killed", name=str(tid)))
+            return
+        if action == "tasks":
+            rows = TASKS.recent(20)
+            if not rows:
+                await safe_reply(event, l10n.t("thread_tasks_empty"))
+                return
+            lines = [l10n.t("thread_tasks_title")]
+            for row in rows:
+                status = l10n.t(core.TASK_LABELS.get(row["status"], row["status"]))
+                lines.append(
+                    f"{row['token']}: {status} r{row['rounds']} t{row['tools']}"
+                )
+            await safe_reply(event, "\n".join(lines))
+            return
 
     if command and command[0] == "prompt":
         if sender_id not in userbot.OWNER_IDS:
@@ -1073,10 +1172,12 @@ async def _handler_impl(event: Any):
             return
 
     autonomous_active = autonomous_active_for(sender_id, chat_id)
+    task_key, thread_id = _task_key(chat_id) if autonomous_active else (chat_id, 0)
+    ctx_key = task_key
 
     await core.append_message_context(
         STORE,
-        chat_id,
+        ctx_key,
         msg_id,
         is_private,
         text,
@@ -1138,7 +1239,7 @@ async def _handler_impl(event: Any):
     if is_private:
         messages = await core.prepare_messages(
             STORE,
-            chat_id,
+            task_key,
             userbot.DM_HISTORY_LIMIT,
             userbot.GROUP_HISTORY_LIMIT,
             system_fn,
@@ -1190,15 +1291,17 @@ async def _handler_impl(event: Any):
     )
     progress: dict[str, str] = {"reason": ""}
     task_token: list[Any] = [None]
+    if autonomous_active and thread_id:
+        prefix = f"[{core.thread_label(threads, chat_id, thread_id)}] "
 
     def on_progress(rounds, calls_made, reason=""):
         if reason:
             progress["reason"] = reason
-        TASKS.progress(chat_id, rounds=rounds, tools=calls_made, token=task_token[0])
+        TASKS.progress(task_key, rounds=rounds, tools=calls_made, token=task_token[0])
 
     async def generate():
         record = TASKS.begin(
-            chat_id, prompt, model=model, autonomous=autonomous_active, owner=is_owner
+            task_key, prompt, model=model, autonomous=autonomous_active, owner=is_owner
         )
         task_token[0] = record.get("token")
         try:
@@ -1258,13 +1361,13 @@ async def _handler_impl(event: Any):
         )
         if answer.strip():
             async with ctx_lock:
-                ahist = core.history_for(chat_history, chat_id, limit_ctx)
+                ahist = core.history_for(chat_history, task_key, limit_ctx)
                 ahist.append({"role": "assistant", "content": answer})
             HISTORY_SAVER.mark_dirty()
         return answer
 
     task = SESSIONS.start(
-        chat_id, generate(), logger=logger, scope="owner" if is_owner else "other"
+        task_key, generate(), logger=logger, scope="owner" if is_owner else "other"
     )
     try:
         await task
@@ -1340,6 +1443,19 @@ def _settings_rows(chat_id, is_private=None) -> InlineKeyboardMarkup:
                 )
             ]
         )
+        if chat_id in autonomous_chats:
+            rows.append(
+                [
+                    InlineKeyboardButton(
+                        text=l10n.t("btn_thread_new"),
+                        callback_data="settings:thread_new",
+                    ),
+                    InlineKeyboardButton(
+                        text=l10n.t("btn_thread_list"),
+                        callback_data="settings:thread_chats",
+                    ),
+                ]
+            )
     rows.append(
         [
             InlineKeyboardButton(
@@ -1541,6 +1657,21 @@ async def _callback_handler_impl(event: Any):
         if chat_id not in autonomous_chats:
             SESSIONS.cancel(chat_id, reason=core.CANCEL_MODE_OFF, logger=logger)
         await userbot.refresh_contract()
+    elif action == "thread_new":
+        if chat_id not in autonomous_chats:
+            await _answer(event, l10n.t("thread_agent_only"), alert=True)
+            return
+        tid = core.new_thread(threads, chat_id, "")
+        active_threads[chat_id] = tid
+        save_state()
+        await _edit_settings(event, chat_id)
+        await _answer(
+            event, l10n.t("thread_new", name=core.thread_label(threads, chat_id, tid))
+        )
+        return
+    elif action == "thread_chats":
+        await _answer(event, _threads_report(chat_id), alert=True)
+        return
     elif action == "jailbreak":
         if chat_id in userbot.jailbreak_disabled:
             userbot.jailbreak_disabled.discard(chat_id)
