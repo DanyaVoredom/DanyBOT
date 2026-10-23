@@ -27,15 +27,6 @@ CREATE TABLE IF NOT EXISTS business_connections (
     enabled INTEGER NOT NULL DEFAULT 0,
     updated_at REAL NOT NULL
 );
-CREATE TABLE IF NOT EXISTS roles (
-    name TEXT PRIMARY KEY,
-    prompt TEXT NOT NULL DEFAULT '',
-    description TEXT NOT NULL DEFAULT '',
-    author_id INTEGER NOT NULL DEFAULT 0,
-    builtin INTEGER NOT NULL DEFAULT 0,
-    created_at REAL NOT NULL,
-    updated_at REAL NOT NULL
-);
 """
 
 _initialized: set[str] = set()
@@ -266,88 +257,9 @@ def load_business_connections() -> dict[str, int]:
     return out
 
 
-def _role_row(row):
-    return {
-        "name": str(row["name"]),
-        "prompt": str(row["prompt"] or ""),
-        "description": str(row["description"] or ""),
-        "author_id": int(row["author_id"] or 0),
-        "builtin": bool(row["builtin"]),
-        "updated_at": float(row["updated_at"] or 0.0),
-    }
 
 
-def get_role(name):
-    key = str(name or "").strip().lower()
-    if not key:
-        return None
-    try:
-        with closing(_connect()) as conn:
-            row = conn.execute(
-                "SELECT name, prompt, description, author_id, builtin, updated_at "
-                "FROM roles WHERE name=?",
-                (key,),
-            ).fetchone()
-    except sqlite3.Error:
-        return None
-    if row is None:
-        return None
-    return _role_row(row)
 
-
-def list_roles():
-    try:
-        with closing(_connect()) as conn:
-            rows = conn.execute(
-                "SELECT name, prompt, description, author_id, builtin, updated_at "
-                "FROM roles ORDER BY builtin DESC, name ASC"
-            ).fetchall()
-    except sqlite3.Error:
-        return []
-    return [_role_row(row) for row in rows]
-
-
-def save_role(name, prompt, description="", author_id=0, builtin=False):
-    key = str(name or "").strip().lower()
-    if not key:
-        return False
-    now = _now()
-    try:
-        with closing(_connect()) as conn:
-            conn.execute(
-                "INSERT INTO roles "
-                "(name, prompt, description, author_id, builtin, created_at, updated_at) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?) "
-                "ON CONFLICT(name) DO UPDATE SET "
-                "prompt=excluded.prompt, description=excluded.description, "
-                "updated_at=excluded.updated_at",
-                (
-                    key,
-                    str(prompt or ""),
-                    str(description or ""),
-                    int(author_id or 0),
-                    1 if builtin else 0,
-                    now,
-                    now,
-                ),
-            )
-            conn.commit()
-    except (sqlite3.Error, TypeError, ValueError):
-        return False
-    return True
-
-
-def delete_role(name):
-    key = str(name or "").strip().lower()
-    if not key:
-        return False
-    try:
-        with closing(_connect()) as conn:
-            conn.execute("DELETE FROM roles WHERE name=? AND builtin=0", (key,))
-            conn.commit()
-    except sqlite3.Error:
-        return False
-    return True
 
 
 def wipe() -> bool:

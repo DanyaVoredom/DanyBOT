@@ -822,16 +822,6 @@ async def _handler_impl(event: Any):
 
     document = message.document
     if document is not None:
-        if is_private and core.is_manual_memory_file(
-            getattr(document, "file_name", "") or "", message.caption
-        ):
-            data = await message.download_document()
-            await core.import_manual_memory(
-                chat_id,
-                getattr(document, "file_name", "") or "",
-                data,
-                lambda msg: safe_reply(event, msg),
-            )
         return
 
     if not message.message:
@@ -996,25 +986,48 @@ async def _handler_impl(event: Any):
         await safe_reply(event, l10n.t("compact_done", count=len(snapshot)))
         return
 
-    if command and command[0] == "memory":
-        if not is_private:
+    if command and command[0] in ("reasoning_api", "reasoning_api_status"):
+        if sender_id not in userbot.OWNER_IDS:
+            await safe_reply(event, l10n.t("toggle_owner_only"))
             return
-        arg = command[1] if len(command) > 1 else None
-        await core.manual_memory_reply(
-            chat_id, arg, lambda msg: safe_reply(event, msg)
-        )
+        if command[0].endswith("_status"):
+            state = (
+                l10n.t("state_on") if chat_id in reasoning_on else l10n.t("state_off")
+            )
+            await safe_reply(event, f"{l10n.t('reasoning_api_label')}: {state}")
+            return
+        if command[1]:
+            reasoning_on.add(chat_id)
+        else:
+            reasoning_on.discard(chat_id)
+        save_state()
+        state = l10n.t("state_on") if chat_id in reasoning_on else l10n.t("state_off")
+        await safe_reply(event, f"{l10n.t('reasoning_api_label')}: {state}")
         return
 
-    if command and command[0] == "role":
-        arg = command[1] if len(command) > 1 else None
-        await core.role_command_reply(
-            chat_id,
-            arg,
-            is_private,
-            sender_id in userbot.OWNER_IDS,
-            sender_id or 0,
-            lambda msg: safe_reply(event, msg),
-        )
+    if command and command[0] == "effort":
+        if sender_id not in userbot.OWNER_IDS:
+            await safe_reply(event, l10n.t("toggle_owner_only"))
+            return
+        arg = command[1]
+        if not arg:
+            current_effort = reasoning_efforts.get(
+                chat_id, userbot.DEFAULT_REASONING_EFFORT
+            )
+            await safe_reply(event, f"{l10n.t('effort_label')}: {current_effort}")
+            return
+        value = arg.strip().lower()
+        if value not in userbot.REASONING_EFFORTS:
+            await safe_reply(
+                event,
+                l10n.t(
+                    "effort_invalid", values=", ".join(userbot.REASONING_EFFORTS)
+                ),
+            )
+            return
+        reasoning_efforts[chat_id] = value
+        save_state()
+        await safe_reply(event, l10n.t("effort_set", effort=value))
         return
 
     if command and command[0] in core.VISIBILITY_COMMANDS:
@@ -1337,21 +1350,6 @@ def _settings_rows(chat_id, is_private=None) -> InlineKeyboardMarkup:
     rows.append(
         [
             InlineKeyboardButton(
-                text=l10n.t("btn_role"), callback_data="settings:role"
-            )
-        ]
-    )
-    if private:
-        rows.append(
-            [
-                InlineKeyboardButton(
-                    text=l10n.t("btn_memory"), callback_data="settings:memory"
-                )
-            ]
-        )
-    rows.append(
-        [
-            InlineKeyboardButton(
                 text=l10n.t("btn_clear_context"), callback_data="settings:clear"
             )
         ]
@@ -1592,19 +1590,6 @@ async def _callback_handler_impl(event: Any):
             )
         HISTORY_SAVER.mark_dirty()
         await _answer(event, l10n.t("compact_done", count=len(snapshot)))
-        return
-    elif action == "role":
-        await _answer(event)
-        await safe_reply(event, core.role_status_text(chat_id))
-        return
-    elif action == "memory":
-        if not event.is_private:
-            await _answer(event, l10n.t("autonomous_dm_only"), alert=True)
-            return
-        await _answer(event)
-        await core.manual_memory_reply(
-            chat_id, None, lambda msg: safe_reply(event, msg)
-        )
         return
     elif action == "clear":
         limit = core.history_limit(

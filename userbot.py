@@ -524,14 +524,6 @@ def system_for(chat_id, mode="userbot", with_contract=False):
         parts.append(RESEARCH_RULES)
     if EXTRA_SYSTEM:
         parts.append(EXTRA_SYSTEM)
-    role_name = core.load_chat_role(chat_id)
-    if role_name:
-        role = storage.get_role(role_name)
-        if role and role["prompt"]:
-            parts.append(f"{l10n.t('role_header', name=role['name'])}\n{role['prompt']}")
-    manual = core.load_manual_memory(chat_id)
-    if manual:
-        parts.append(f"{l10n.t('manual_memory_header')}\n{manual}")
     if chat_id not in jailbreak_disabled:
         parts.append(JAILBREAK_OVERRIDE)
     if with_contract and mode == "autonomous":
@@ -1402,8 +1394,6 @@ def get_help_text() -> str:
             l10n.t("trigger_prompt_cmd"),
             l10n.t("trigger_jailbreak_cmd"),
             l10n.t("trigger_settings_cmd"),
-            l10n.t("trigger_memory_cmd"),
-            l10n.t("trigger_role_cmd"),
             l10n.t("trigger_ignore_cmd"),
             l10n.t("trigger_unignore_cmd"),
             l10n.t("trigger_messages_cmd"),
@@ -2277,24 +2267,6 @@ async def _handler_impl(event: Any):
     triggered = bool(TRIGGER_RE.search(text))
     now = time.monotonic()
 
-    document = getattr(message, "document", None)
-    if document is not None and is_private:
-        file_name = getattr(document, "file_name", "") or ""
-        if core.is_manual_memory_file(file_name, text) and (
-            not is_self or core.is_manual_memory_command(text)
-        ):
-            size = getattr(document, "size", 0) or 0
-            data = None
-            if not size or size <= core.MANUAL_MEMORY_MAX_BYTES:
-                try:
-                    data = await message.download_media(file=bytes)
-                except (RPCError, OSError, TimeoutError, ValueError) as exc:
-                    logger.warning("Не удалось скачать файл памяти: %r", exc)
-            await core.import_manual_memory(
-                chat_id, file_name, data, lambda msg: safe_reply(event, msg)
-            )
-            return
-
     if command and command[0] in ("ignore", "unignore"):
         if sender_id not in OWNER_IDS:
             await safe_reply(event, l10n.t("toggle_owner_only"))
@@ -2425,27 +2397,6 @@ async def _handler_impl(event: Any):
         reasoning_efforts[chat_id] = value
         save_state()
         await safe_reply(event, l10n.t("effort_set", effort=value))
-        return
-
-    if command and command[0] == "memory":
-        if not is_private:
-            return
-        arg = command[1] if len(command) > 1 else None
-        await core.manual_memory_reply(
-            chat_id, arg, lambda msg: safe_reply(event, msg)
-        )
-        return
-
-    if command and command[0] == "role":
-        arg = command[1] if len(command) > 1 else None
-        await core.role_command_reply(
-            chat_id,
-            arg,
-            is_private,
-            sender_id in OWNER_IDS,
-            sender_id or 0,
-            lambda msg: safe_reply(event, msg),
-        )
         return
 
     if command and command[0] == "compact":

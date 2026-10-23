@@ -9,7 +9,6 @@ DanyBOT is a Telegram assistant that runs as a Telegram userbot, a regular Teleg
 - Streaming responses, per-chat model and reasoning settings, and Russian/English localization
 - Optional tools for web lookup, file operations, shell commands, and subagents in autonomous mode
 - Background tool calls: a slow owner tool keeps running after the answer, its result is posted to the chat and the model resumes automatically
-- Manual memory: send a text or JSON memory file in a private chat and it is injected into the system prompt
 - Proxy support and configurable Telegram data center selection
 - SQLite-backed state and history
 - Environment-based configuration
@@ -76,9 +75,7 @@ Useful settings:
 
 The bot provides `/help` and `/settings`. Owners can use commands for model selection, history management, tool visibility, reasoning settings, and autonomous mode. Userbot message triggers and available commands are configurable through the application prompts and environment settings.
 
-`/memory` (or `.db memory` in userbot mode) shows or clears the manual memory of the chat. To import manual memory, send a text file (`.txt`, `.md`, `.json`, `.csv`) named `memory.*` or attach any text file with a caption containing `/memory` or `.db memory`. The stored memory is added to the system prompt for that chat.
 
-`/role` manages prompt roles. `/role` shows the active role and the available roles, `/role <name>` enables a role for the chat (or `.db role <name>` in userbot mode), and `/role off` clears it. Owners can add, delete, and inspect roles with `/role add <name> <prompt>`, `/role del <name>`, and `/role show <name>`. The active role prompt is added to the system prompt for that chat.
 
 Owners can ignore a chat entirely with `.ignore` (or `.ai ignore` / `.db ignore` in userbot mode). Ignored chats are skipped, including triggers, history, and file imports. Use `.unignore` to restore normal handling.
 

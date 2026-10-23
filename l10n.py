@@ -124,8 +124,6 @@ def cache_key(messages: list[dict[str, Any]], model: str) -> str:
 
 _T = {
     "btn_compact": 'Compaction',
-    "btn_role": 'Prompt role',
-    "btn_memory": 'Memory file',
     "help_text": (
         "DanyBOT - commands:\n"
         "/help /start - help\n"
@@ -134,8 +132,6 @@ _T = {
         "/compact - compact history\n"
         "/jailbreak - toggle jailbreak\n"
         "/lang - change language\n"
-        "/memory - memory file\n"
-        "/role - prompt roles\n\n"
         "Model, reasoning, tools, agent mode and system prompt are in /settings.\n\n"
         "Also works: @mention, reply to bot."
     ),
@@ -144,7 +140,6 @@ _T = {
     "cmd_settings": "Settings",
     "cmd_task": "Task log",
     "cmd_lang": "Language",
-    "cmd_memory": "Memory file",
     "settings_title": "Settings",
     "model_label": "Model",
     "reasoning_label": "Reasoning",
@@ -215,32 +210,12 @@ _T = {
     "error_notice": "DanyAPI request error.",
     "interrupted_notice": "Request interrupted.",
     "interrupted_stop_notice": "Request stopped.",
-    "manual_memory_header": "User memory (uploaded manually):",
-    "memory_saved": "Memory saved from {name} ({chars} chars).",
-    "memory_empty": "No memory set. Send a text memory file.",
-    "memory_cleared": "Memory cleared.",
-    "memory_status": "Memory: {chars} chars.\n\n{preview}",
-    "memory_file_rejected": "File rejected: send a text file up to {kb} KB.",
-    "cmd_role": "Prompt role",
     "cmd_compact": "Compact context",
     "cmd_jailbreak": "Toggle jailbreak",
     "jailbreak_owner_only": "Jailbreak is available only to the owner.",
     "jailbreak_on": "Jailbreak ON.",
     "jailbreak_off": "Jailbreak OFF.",
     "jailbreak_status": "Jailbreak: {state}",
-    "role_header": "Prompt role: {name}",
-    "role_none": "No role set.",
-    "role_cleared": "Role cleared.",
-    "role_set": "Role: {name}",
-    "role_list_title": "Available roles:",
-    "role_list_empty": "No roles yet. Add one: /role add <name> <prompt>",
-    "role_usage": "Usage: /role <name> | /role off | /role add <name> <prompt> | /role del <name> | /role show <name>",
-    "role_added": "Role saved: {name} ({chars} chars).",
-    "role_deleted": "Role deleted: {name}",
-    "role_builtin": "Builtin role cannot be deleted: {name}",
-    "role_not_found": "Role not found: {name}",
-    "role_show": "Role {name} ({chars} chars):\n\n{preview}",
-    "role_prompt_too_long": "Prompt too long: max {limit} chars.",
     "empty_answer": "(empty answer)",
     "quote_header": "Replied message:\n{quoted}\n\nRequest: ",
     "task_running": "Running",
@@ -311,8 +286,6 @@ _T = {
     "trigger_tools_cmd": ".db tools on/off - show tool calls",
     "trigger_prompt_cmd": ".db prompt - system prompt, owner only",
     "trigger_settings_cmd": ".db settings - settings, owner only",
-    "trigger_memory_cmd": ".db memory - memory file status/clear",
-    "trigger_role_cmd": ".db role - prompt roles",
     "trigger_ignore_cmd": ".db ignore - ignore this chat",
     "trigger_unignore_cmd": ".db unignore - stop ignoring this chat",
     "trigger_messages_cmd": ".db messages on/off - include all chat messages in context",
@@ -346,8 +319,6 @@ _T = {
 
 _RU = {
     "btn_compact": 'Сжатие истории',
-    "btn_role": 'Роль',
-    "btn_memory": 'Файл памяти',
     "help_text": (
         "DanyBOT - команды:\n"
         "/help /start - справка\n"
@@ -356,8 +327,6 @@ _RU = {
         "/compact - сжать историю\n"
         "/jailbreak - переключить jailbreak\n"
         "/lang - сменить язык\n"
-        "/memory - файл памяти\n"
-        "/role - роли промптов\n\n"
         "Модель, рассуждения, инструменты, автономный агент и системный промпт - в меню /settings.\n\n"
         "Также работает: @упоминание, реплай боту."
     ),
@@ -366,7 +335,6 @@ _RU = {
     "cmd_settings": "Настройки",
     "cmd_task": "Журнал задач",
     "cmd_lang": "Язык",
-    "cmd_memory": "Файл памяти",
     "settings_title": "Настройки",
     "model_label": "Модель",
     "reasoning_label": "Рассуждения",
@@ -437,32 +405,12 @@ _RU = {
     "error_notice": "Ошибка при обращении к DanyAPI.",
     "interrupted_notice": "Запрос прерван новым сообщением.",
     "interrupted_stop_notice": "Запрос остановлен.",
-    "manual_memory_header": "Память пользователя (загружена вручную):",
-    "memory_saved": "Память сохранена из файла {name} ({chars} символов).",
-    "memory_empty": "Память не задана. Отправь текстовый файл памяти.",
-    "memory_cleared": "Память очищена.",
-    "memory_status": "Память: {chars} символов.\n\n{preview}",
-    "memory_file_rejected": "Файл не принят: нужен текстовый файл до {kb} КБ.",
-    "cmd_role": "Роль",
     "cmd_compact": "Сжать контекст",
     "cmd_jailbreak": "Переключить jailbreak",
     "jailbreak_owner_only": "Jailbreak доступен только владельцу.",
     "jailbreak_on": "Jailbreak включён.",
     "jailbreak_off": "Jailbreak выключен.",
     "jailbreak_status": "Jailbreak: {state}",
-    "role_header": "Роль промпта: {name}",
-    "role_none": "Роль не задана.",
-    "role_cleared": "Роль сброшена.",
-    "role_set": "Роль: {name}",
-    "role_list_title": "Доступные роли:",
-    "role_list_empty": "Ролей пока нет. Добавь: /role add <имя> <промпт>",
-    "role_usage": "Использование: /role <имя> | /role off | /role add <имя> <промпт> | /role del <имя> | /role show <имя>",
-    "role_added": "Роль сохранена: {name} ({chars} символов).",
-    "role_deleted": "Роль удалена: {name}",
-    "role_builtin": "Встроенную роль нельзя удалить: {name}",
-    "role_not_found": "Роль не найдена: {name}",
-    "role_show": "Роль {name} ({chars} символов):\n\n{preview}",
-    "role_prompt_too_long": "Промпт слишком длинный: максимум {limit} символов.",
     "empty_answer": "(пустой ответ)",
     "quote_header": "Сообщение, на которое ответили:\n{quoted}\n\nЗапрос: ",
     "task_running": "В работе",
@@ -533,8 +481,6 @@ _RU = {
     "trigger_tools_cmd": ".db tools on/off - показ вызовов инструментов",
     "trigger_prompt_cmd": ".db prompt - системный промпт, только владелец",
     "trigger_settings_cmd": ".db settings - настройки, только владелец",
-    "trigger_memory_cmd": ".db memory - статус/очистка файла памяти",
-    "trigger_role_cmd": ".db role - роли промптов",
     "trigger_ignore_cmd": ".db ignore - игнорировать этот чат",
     "trigger_unignore_cmd": ".db unignore - перестать игнорировать этот чат",
     "trigger_messages_cmd": ".db messages on/off - слать все сообщения чата в контекст",
@@ -568,16 +514,12 @@ _RU = {
 
 _UK = {
     "btn_compact": 'Стиснення історії',
-    "btn_role": 'Роль',
-    "btn_memory": "Файл пам'яті",
     "help_text": (
         "DanyBOT - команди:\n"
         "/help /start - довідка\n"
         "/clear - очистити контекст\n"
         "/settings - налаштування\n"
         "/lang - змінити мову\n"
-        "/memory - файл пам'яті\n"
-        "/role - ролі промптів\n\n"
         "Модель, міркування, інструменти, автономний агент та системний промпт - у меню /settings.\n\n"
         "Також працює: @згадка, відповідь боту."
     ),
@@ -586,7 +528,6 @@ _UK = {
     "cmd_settings": "Налаштування",
     "cmd_task": "Журнал завдань",
     "cmd_lang": "Мова",
-    "cmd_memory": "Файл пам'яті",
     "settings_title": "Налаштування",
     "model_label": "Модель",
     "reasoning_label": "Міркування",
@@ -637,32 +578,12 @@ _UK = {
     "error_notice": "Помилка звернення до DanyAPI.",
     "interrupted_notice": "Запит перервано новим повідомленням.",
     "interrupted_stop_notice": "Запит зупинено.",
-    "manual_memory_header": "Пам'ять користувача (завантажена вручну):",
-    "memory_saved": "Пам'ять збережено з файлу {name} ({chars} символів).",
-    "memory_empty": "Пам'ять не задано. Надішли текстовий файл пам'яті.",
-    "memory_cleared": "Пам'ять очищено.",
-    "memory_status": "Пам'ять: {chars} символів.\n\n{preview}",
-    "memory_file_rejected": "Файл не прийнято: потрібен текстовий файл до {kb} КБ.",
-    "cmd_role": "Роль",
     "cmd_compact": "Сжать контекст",
     "cmd_jailbreak": "Перемкнути jailbreak",
     "jailbreak_owner_only": "Jailbreak доступний лише власнику.",
     "jailbreak_on": "Jailbreak увімкнено.",
     "jailbreak_off": "Jailbreak вимкнено.",
     "jailbreak_status": "Jailbreak: {state}",
-    "role_header": "Роль промпта: {name}",
-    "role_none": "Роль не задано.",
-    "role_cleared": "Роль скинуто.",
-    "role_set": "Роль: {name}",
-    "role_list_title": "Доступні ролі:",
-    "role_list_empty": "Ролей ще немає. Додай: /role add <ім'я> <промпт>",
-    "role_usage": "Використання: /role <ім'я> | /role off | /role add <ім'я> <промпт> | /role del <ім'я> | /role show <ім'я>",
-    "role_added": "Роль збережено: {name} ({chars} символів).",
-    "role_deleted": "Роль видалено: {name}",
-    "role_builtin": "Вбудовану роль не можна видалити: {name}",
-    "role_not_found": "Роль не знайдено: {name}",
-    "role_show": "Роль {name} ({chars} символів):\n\n{preview}",
-    "role_prompt_too_long": "Промпт занадто довгий: максимум {limit} символів.",
     "empty_answer": "(порожня відповідь)",
     "quote_header": "Повідомлення, на яке відповіли:\n{quoted}\n\nЗапит: ",
     "task_running": "В роботі",
@@ -714,8 +635,6 @@ _UK = {
     "trigger_tools_cmd": ".db tools on/off - показ викликів інструментів",
     "trigger_prompt_cmd": ".db prompt - системний промпт, лише власник",
     "trigger_settings_cmd": ".db settings - налаштування, лише власник",
-    "trigger_memory_cmd": ".db memory - статус/очищення файлу пам'яті",
-    "trigger_role_cmd": ".db role - ролі промптів",
     "trigger_help_alias": ".db help - ця довідка",
     "sanitizer_error": "[вивід приховано: помилка санітайзера]",
     "sanitizer_empty": "[вивід приховано: порожня відповідь санітайзера]",
@@ -778,16 +697,12 @@ _UK = {
 
 _ES = {
     "btn_compact": 'Compactar historial',
-    "btn_role": 'Rol',
-    "btn_memory": 'Archivo de memoria',
     "help_text": (
         "DanyBOT - comandos:\n"
         "/help /start - ayuda\n"
         "/clear - limpiar contexto\n"
         "/settings - ajustes\n"
         "/lang - cambiar idioma\n"
-        "/memory - archivo de memoria\n"
-        "/role - roles de prompt\n\n"
         "Modelo, razonamiento, herramientas, modo agente y prompt del sistema - en menu /settings.\n\n"
         "Tambien funciona: @mencion, responder al bot."
     ),
@@ -796,7 +711,6 @@ _ES = {
     "cmd_settings": "Ajustes",
     "cmd_task": "Registro de tareas",
     "cmd_lang": "Idioma",
-    "cmd_memory": "Archivo de memoria",
     "settings_title": "Ajustes",
     "model_label": "Modelo",
     "reasoning_label": "Razonamiento",
@@ -847,32 +761,12 @@ _ES = {
     "error_notice": "Error al contactar DanyAPI.",
     "interrupted_notice": "Solicitud interrumpida.",
     "interrupted_stop_notice": "Solicitud detenida.",
-    "manual_memory_header": "Memoria del usuario (cargada manualmente):",
-    "memory_saved": "Memoria guardada desde {name} ({chars} caracteres).",
-    "memory_empty": "Memoria no definida. Envia un archivo de texto.",
-    "memory_cleared": "Memoria borrada.",
-    "memory_status": "Memoria: {chars} caracteres.\n\n{preview}",
-    "memory_file_rejected": "Archivo rechazado: envia un archivo de texto de hasta {kb} KB.",
-    "cmd_role": "Rol",
     "cmd_compact": "Comprimir contexto",
     "cmd_jailbreak": "Alternar jailbreak",
     "jailbreak_owner_only": "Jailbreak solo para el propietario.",
     "jailbreak_on": "Jailbreak activado.",
     "jailbreak_off": "Jailbreak desactivado.",
     "jailbreak_status": "Jailbreak: {state}",
-    "role_header": "Rol del prompt: {name}",
-    "role_none": "Rol no definido.",
-    "role_cleared": "Rol borrado.",
-    "role_set": "Rol: {name}",
-    "role_list_title": "Roles disponibles:",
-    "role_list_empty": "Aun no hay roles. Anade: /role add <nombre> <prompt>",
-    "role_usage": "Uso: /role <nombre> | /role off | /role add <nombre> <prompt> | /role del <nombre> | /role show <nombre>",
-    "role_added": "Rol guardado: {name} ({chars} caracteres).",
-    "role_deleted": "Rol borrado: {name}",
-    "role_builtin": "El rol integrado no se puede borrar: {name}",
-    "role_not_found": "Rol no encontrado: {name}",
-    "role_show": "Rol {name} ({chars} caracteres):\n\n{preview}",
-    "role_prompt_too_long": "Prompt demasiado largo: maximo {limit} caracteres.",
     "empty_answer": "(respuesta vacia)",
     "quote_header": "Mensaje respondido:\n{quoted}\n\nSolicitud: ",
     "task_running": "En progreso",
@@ -924,8 +818,6 @@ _ES = {
     "trigger_tools_cmd": ".db tools on/off - mostrar llamadas",
     "trigger_prompt_cmd": ".db prompt - prompt del sistema, solo dueno",
     "trigger_settings_cmd": ".db settings - ajustes, solo dueno",
-    "trigger_memory_cmd": ".db memory - estado/borrar memoria",
-    "trigger_role_cmd": ".db role - roles de prompt",
     "trigger_help_alias": ".db help - esta ayuda",
     "sanitizer_error": "[salida oculta: error del sanitizador]",
     "sanitizer_empty": "[salida oculta: respuesta vacia del sanitizador]",
@@ -988,16 +880,12 @@ _ES = {
 
 _DE = {
     "btn_compact": 'Verlauf kompaktieren',
-    "btn_role": 'Rolle',
-    "btn_memory": 'Speicherdatei',
     "help_text": (
         "DanyBOT - Befehle:\n"
         "/help /start - Hilfe\n"
         "/clear - Kontext loeschen\n"
         "/settings - Einstellungen\n"
         "/lang - Sprache aendern\n"
-        "/memory - Speicherdatei\n"
-        "/role - prompt-rollen\n\n"
         "Modell, Reasoning, Tools, Agenten-Modus und System-Prompt - im /settings Menue.\n\n"
         "Funktioniert auch: @Erwaehnung, auf Bot antworten."
     ),
@@ -1006,7 +894,6 @@ _DE = {
     "cmd_settings": "Einstellungen",
     "cmd_task": "Aufgabenprotokoll",
     "cmd_lang": "Sprache",
-    "cmd_memory": "Speicherdatei",
     "settings_title": "Einstellungen",
     "model_label": "Modell",
     "reasoning_label": "Reasoning",
@@ -1057,32 +944,12 @@ _DE = {
     "error_notice": "Fehler bei DanyAPI-Anfrage.",
     "interrupted_notice": "Anfrage unterbrochen.",
     "interrupted_stop_notice": "Anfrage gestoppt.",
-    "manual_memory_header": "Benutzerspeicher (manuell hochgeladen):",
-    "memory_saved": "Speicher aus {name} gespeichert ({chars} Zeichen).",
-    "memory_empty": "Kein Speicher gesetzt. Sende eine Textdatei.",
-    "memory_cleared": "Speicher geloescht.",
-    "memory_status": "Speicher: {chars} Zeichen.\n\n{preview}",
-    "memory_file_rejected": "Datei abgelehnt: Textdatei bis {kb} KB noetig.",
-    "cmd_role": "Prompt-Rolle",
     "cmd_compact": "Kontext verdichten",
     "cmd_jailbreak": "Jailbreak umschalten",
     "jailbreak_owner_only": "Jailbreak nur für den Besitzer.",
     "jailbreak_on": "Jailbreak an.",
     "jailbreak_off": "Jailbreak aus.",
     "jailbreak_status": "Jailbreak: {state}",
-    "role_header": "Prompt-Rolle: {name}",
-    "role_none": "Keine Rolle gesetzt.",
-    "role_cleared": "Rolle geloescht.",
-    "role_set": "Rolle: {name}",
-    "role_list_title": "Verfuegbare Rollen:",
-    "role_list_empty": "Noch keine Rollen. Hinzufuegen: /role add <name> <prompt>",
-    "role_usage": "Nutzung: /role <name> | /role off | /role add <name> <prompt> | /role del <name> | /role show <name>",
-    "role_added": "Rolle gespeichert: {name} ({chars} Zeichen).",
-    "role_deleted": "Rolle geloescht: {name}",
-    "role_builtin": "Eingebaute Rolle kann nicht geloescht werden: {name}",
-    "role_not_found": "Rolle nicht gefunden: {name}",
-    "role_show": "Rolle {name} ({chars} Zeichen):\n\n{preview}",
-    "role_prompt_too_long": "Prompt zu lang: maximal {limit} Zeichen.",
     "empty_answer": "(leere Antwort)",
     "quote_header": "Beantwortete Nachricht:\n{quoted}\n\nAnfrage: ",
     "task_running": "Laeuft",
@@ -1134,8 +1001,6 @@ _DE = {
     "trigger_tools_cmd": ".db tools on/off - Tool-Aufrufe zeigen",
     "trigger_prompt_cmd": ".db prompt - System-Prompt, nur Besitzer",
     "trigger_settings_cmd": ".db settings - Einstellungen, nur Besitzer",
-    "trigger_memory_cmd": ".db memory - Speicherstatus/loeschen",
-    "trigger_role_cmd": ".db role - prompt-rollen",
     "trigger_help_alias": ".db help - diese Hilfe",
     "sanitizer_error": "[Ausgabe versteckt: Sanitizer-Fehler]",
     "sanitizer_empty": "[Ausgabe versteckt: leere Sanitizer-Antwort]",
@@ -1198,16 +1063,12 @@ _DE = {
 
 _FR = {
     "btn_compact": "Compacter l'historique",
-    "btn_role": 'Role',
-    "btn_memory": 'Fichier memoire',
     "help_text": (
         "DanyBOT - commandes:\n"
         "/help /start - aide\n"
         "/clear - effacer le contexte\n"
         "/settings - parametres\n"
         "/lang - changer la langue\n"
-        "/memory - fichier memoire\n"
-        "/role - roles de prompt\n\n"
         "Modele, raisonnement, outils, mode agent et prompt systeme - dans le menu /settings.\n\n"
         "Fonctionne aussi: @mention, repondre au bot."
     ),
@@ -1216,7 +1077,6 @@ _FR = {
     "cmd_settings": "Parametres",
     "cmd_task": "Journal des taches",
     "cmd_lang": "Langue",
-    "cmd_memory": "Fichier memoire",
     "settings_title": "Parametres",
     "model_label": "Modele",
     "reasoning_label": "Raisonnement",
@@ -1267,32 +1127,12 @@ _FR = {
     "error_notice": "Erreur de requete DanyAPI.",
     "interrupted_notice": "Requete interrompue.",
     "interrupted_stop_notice": "Requete arretee.",
-    "manual_memory_header": "Memoire utilisateur (chargee manuellement):",
-    "memory_saved": "Memoire enregistree depuis {name} ({chars} caracteres).",
-    "memory_empty": "Memoire non definie. Envoie un fichier texte.",
-    "memory_cleared": "Memoire effacee.",
-    "memory_status": "Memoire: {chars} caracteres.\n\n{preview}",
-    "memory_file_rejected": "Fichier refuse: envoie un fichier texte jusqu'a {kb} Ko.",
-    "cmd_role": "Role de prompt",
     "cmd_compact": "Compacter le contexte",
     "cmd_jailbreak": "Basculer le jailbreak",
     "jailbreak_owner_only": "Jailbreak reserve au proprietaire.",
     "jailbreak_on": "Jailbreak active.",
     "jailbreak_off": "Jailbreak desactive.",
     "jailbreak_status": "Jailbreak: {state}",
-    "role_header": "Role de prompt: {name}",
-    "role_none": "Aucun role defini.",
-    "role_cleared": "Role efface.",
-    "role_set": "Role: {name}",
-    "role_list_title": "Roles disponibles:",
-    "role_list_empty": "Pas encore de roles. Ajouter: /role add <nom> <prompt>",
-    "role_usage": "Usage: /role <nom> | /role off | /role add <nom> <prompt> | /role del <nom> | /role show <nom>",
-    "role_added": "Role enregistre: {name} ({chars} caracteres).",
-    "role_deleted": "Role supprime: {name}",
-    "role_builtin": "Le role integre ne peut pas etre supprime: {name}",
-    "role_not_found": "Role introuvable: {name}",
-    "role_show": "Role {name} ({chars} caracteres):\n\n{preview}",
-    "role_prompt_too_long": "Prompt trop long: max {limit} caracteres.",
     "empty_answer": "(reponse vide)",
     "quote_header": "Message repondu:\n{quoted}\n\nRequete: ",
     "task_running": "En cours",
@@ -1344,8 +1184,6 @@ _FR = {
     "trigger_tools_cmd": ".db tools on/off - afficher les appels",
     "trigger_prompt_cmd": ".db prompt - prompt systeme, proprietaire uniquement",
     "trigger_settings_cmd": ".db settings - parametres, proprietaire uniquement",
-    "trigger_memory_cmd": ".db memory - etat/effacer memoire",
-    "trigger_role_cmd": ".db role - roles de prompt",
     "trigger_help_alias": ".db help - cette aide",
     "sanitizer_error": "[sortie masquee: erreur du sanitiseur]",
     "sanitizer_empty": "[sortie masquee: reponse vide du sanitiseur]",
@@ -1408,16 +1246,12 @@ _FR = {
 
 _IT = {
     "btn_compact": 'Compatta cronologia',
-    "btn_role": 'Ruolo',
-    "btn_memory": 'File di memoria',
     "help_text": (
         "DanyBOT - comandi:\n"
         "/help /start - aiuto\n"
         "/clear - cancella contesto\n"
         "/settings - impostazioni\n"
         "/lang - cambia lingua\n"
-        "/memory - file memoria\n"
-        "/role - ruoli prompt\n\n"
         "Modello, ragionamento, strumenti, modalita agente e prompt di sistema - nel menu /settings.\n\n"
         "Funziona anche: @menzione, rispondi al bot."
     ),
@@ -1426,7 +1260,6 @@ _IT = {
     "cmd_settings": "Impostazioni",
     "cmd_task": "Registro attivita",
     "cmd_lang": "Lingua",
-    "cmd_memory": "File memoria",
     "settings_title": "Impostazioni",
     "model_label": "Modello",
     "reasoning_label": "Ragionamento",
@@ -1475,32 +1308,12 @@ _IT = {
     "error_notice": "Errore richiesta DanyAPI.",
     "interrupted_notice": "Richiesta interrotta.",
     "interrupted_stop_notice": "Richiesta fermata.",
-    "manual_memory_header": "Memoria utente (caricata manualmente):",
-    "memory_saved": "Memoria salvata da {name} ({chars} caratteri).",
-    "memory_empty": "Memoria non impostata. Invia un file di testo.",
-    "memory_cleared": "Memoria cancellata.",
-    "memory_status": "Memoria: {chars} caratteri.\n\n{preview}",
-    "memory_file_rejected": "File rifiutato: serve un file di testo fino a {kb} KB.",
-    "cmd_role": "Ruolo",
     "cmd_compact": "Comprimi contesto",
     "cmd_jailbreak": "Attiva jailbreak",
     "jailbreak_owner_only": "Jailbreak solo per il proprietario.",
     "jailbreak_on": "Jailbreak attivo.",
     "jailbreak_off": "Jailbreak disattivato.",
     "jailbreak_status": "Jailbreak: {state}",
-    "role_header": "Ruolo prompt: {name}",
-    "role_none": "Nessun ruolo impostato.",
-    "role_cleared": "Ruolo rimosso.",
-    "role_set": "Ruolo: {name}",
-    "role_list_title": "Ruoli disponibili:",
-    "role_list_empty": "Ancora nessun ruolo. Aggiungi: /role add <nome> <prompt>",
-    "role_usage": "Uso: /role <nome> | /role off | /role add <nome> <prompt> | /role del <nome> | /role show <nome>",
-    "role_added": "Ruolo salvato: {name} ({chars} caratteri).",
-    "role_deleted": "Ruolo eliminato: {name}",
-    "role_builtin": "Il ruolo integrato non puo essere eliminato: {name}",
-    "role_not_found": "Ruolo non trovato: {name}",
-    "role_show": "Ruolo {name} ({chars} caratteri):\n\n{preview}",
-    "role_prompt_too_long": "Prompt troppo lungo: massimo {limit} caratteri.",
     "empty_answer": "(risposta vuota)",
     "quote_header": "Messaggio risposto:\n{quoted}\n\nRichiesta: ",
     "task_running": "In corso",
@@ -1552,8 +1365,6 @@ _IT = {
     "trigger_tools_cmd": ".db tools on/off - mostra chiamate",
     "trigger_prompt_cmd": ".db prompt - prompt di sistema, solo proprietario",
     "trigger_settings_cmd": ".db settings - impostazioni, solo proprietario",
-    "trigger_memory_cmd": ".db memory - stato/cancella memoria",
-    "trigger_role_cmd": ".db role - ruoli prompt",
     "trigger_help_alias": ".db help - questo aiuto",
     "sanitizer_error": "[output nascosto: errore sanitizer]",
     "sanitizer_empty": "[output nascosto: risposta vuota sanitizer]",
@@ -1616,16 +1427,12 @@ _IT = {
 
 _PT = {
     "btn_compact": 'Compactar historico',
-    "btn_role": 'Papel',
-    "btn_memory": 'Arquivo de memoria',
     "help_text": (
         "DanyBOT - comandos:\n"
         "/help /start - ajuda\n"
         "/clear - limpar contexto\n"
         "/settings - configuracoes\n"
         "/lang - mudar idioma\n"
-        "/memory - arquivo de memoria\n"
-        "/role - papeis de prompt\n\n"
         "Modelo, raciocinio, ferramentas, modo agente e prompt do sistema - no menu /settings.\n\n"
         "Tambem funciona: @mencao, responder ao bot."
     ),
@@ -1634,7 +1441,6 @@ _PT = {
     "cmd_settings": "Configuracoes",
     "cmd_task": "Registro de tarefas",
     "cmd_lang": "Idioma",
-    "cmd_memory": "Arquivo de memoria",
     "settings_title": "Configuracoes",
     "model_label": "Modelo",
     "reasoning_label": "Raciocinio",
@@ -1683,32 +1489,12 @@ _PT = {
     "error_notice": "Erro na requisicao DanyAPI.",
     "interrupted_notice": "Requisicao interrompida.",
     "interrupted_stop_notice": "Requisicao parada.",
-    "manual_memory_header": "Memoria do usuario (carregada manualmente):",
-    "memory_saved": "Memoria salva de {name} ({chars} caracteres).",
-    "memory_empty": "Memoria nao definida. Envie um arquivo de texto.",
-    "memory_cleared": "Memoria limpa.",
-    "memory_status": "Memoria: {chars} caracteres.\n\n{preview}",
-    "memory_file_rejected": "Arquivo rejeitado: envie um arquivo de texto ate {kb} KB.",
-    "cmd_role": "Papel do prompt",
     "cmd_compact": "Compactar contexto",
     "cmd_jailbreak": "Alternar jailbreak",
     "jailbreak_owner_only": "Jailbreak apenas para o dono.",
     "jailbreak_on": "Jailbreak ativado.",
     "jailbreak_off": "Jailbreak desativado.",
     "jailbreak_status": "Jailbreak: {state}",
-    "role_header": "Papel do prompt: {name}",
-    "role_none": "Nenhum papel definido.",
-    "role_cleared": "Papel limpo.",
-    "role_set": "Papel: {name}",
-    "role_list_title": "Papeis disponiveis:",
-    "role_list_empty": "Ainda sem papeis. Adicione: /role add <nome> <prompt>",
-    "role_usage": "Uso: /role <nome> | /role off | /role add <nome> <prompt> | /role del <nome> | /role show <nome>",
-    "role_added": "Papel salvo: {name} ({chars} caracteres).",
-    "role_deleted": "Papel removido: {name}",
-    "role_builtin": "Papel integrado nao pode ser removido: {name}",
-    "role_not_found": "Papel nao encontrado: {name}",
-    "role_show": "Papel {name} ({chars} caracteres):\n\n{preview}",
-    "role_prompt_too_long": "Prompt muito longo: maximo {limit} caracteres.",
     "empty_answer": "(resposta vazia)",
     "quote_header": "Mensagem respondida:\n{quoted}\n\nRequisicao: ",
     "task_running": "Em andamento",
@@ -1760,8 +1546,6 @@ _PT = {
     "trigger_tools_cmd": ".db tools on/off - mostrar chamadas",
     "trigger_prompt_cmd": ".db prompt - prompt do sistema, apenas proprietario",
     "trigger_settings_cmd": ".db settings - configuracoes, apenas proprietario",
-    "trigger_memory_cmd": ".db memory - status/limpar memoria",
-    "trigger_role_cmd": ".db role - papeis de prompt",
     "trigger_help_alias": ".db help - esta ajuda",
     "sanitizer_error": "[saida oculta: erro do sanitizador]",
     "sanitizer_empty": "[saida oculta: resposta vazia do sanitizador]",
@@ -1824,16 +1608,12 @@ _PT = {
 
 _PL = {
     "btn_compact": 'Kompresuj historie',
-    "btn_role": 'Rola',
-    "btn_memory": 'Plik pamieci',
     "help_text": (
         "DanyBOT - komendy:\n"
         "/help /start - pomoc\n"
         "/clear - wyczysc kontekst\n"
         "/settings - ustawienia\n"
         "/lang - zmien jezyk\n"
-        "/memory - plik pamieci\n"
-        "/role - role promptu\n\n"
         "Model, rozumowanie, narzedzia, tryb agent i prompt systemu - w menu /settings.\n\n"
         "Dziala tez: @wzmianka, odpowiedz botowi."
     ),
@@ -1842,7 +1622,6 @@ _PL = {
     "cmd_settings": "Ustawienia",
     "cmd_task": "Dziennik zadan",
     "cmd_lang": "Jezyk",
-    "cmd_memory": "Plik pamieci",
     "settings_title": "Ustawienia",
     "model_label": "Model",
     "reasoning_label": "Rozumowanie",
@@ -1891,32 +1670,12 @@ _PL = {
     "error_notice": "Blad zadania DanyAPI.",
     "interrupted_notice": "Zadanie przerwane.",
     "interrupted_stop_notice": "Zadanie zatrzymane.",
-    "manual_memory_header": "Pamiec uzytkownika (wgrana recznie):",
-    "memory_saved": "Pamiec zapisana z {name} ({chars} znakow).",
-    "memory_empty": "Pamiec nie ustawiona. Wyslij plik tekstowy.",
-    "memory_cleared": "Pamiec wyczyszczona.",
-    "memory_status": "Pamiec: {chars} znakow.\n\n{preview}",
-    "memory_file_rejected": "Plik odrzucony: potrzebny plik tekstowy do {kb} KB.",
-    "cmd_role": "Rola promptu",
     "cmd_compact": "Kompresuj kontekst",
     "cmd_jailbreak": "Przelacz jailbreak",
     "jailbreak_owner_only": "Jailbreak tylko dla wlasciciela.",
     "jailbreak_on": "Jailbreak wlaczony.",
     "jailbreak_off": "Jailbreak wylaczony.",
     "jailbreak_status": "Jailbreak: {state}",
-    "role_header": "Rola promptu: {name}",
-    "role_none": "Rola nie ustawiona.",
-    "role_cleared": "Rola wyczyszczona.",
-    "role_set": "Rola: {name}",
-    "role_list_title": "Dostepne role:",
-    "role_list_empty": "Brak rol. Dodaj: /role add <nazwa> <prompt>",
-    "role_usage": "Uzycie: /role <nazwa> | /role off | /role add <nazwa> <prompt> | /role del <nazwa> | /role show <nazwa>",
-    "role_added": "Rola zapisana: {name} ({chars} znakow).",
-    "role_deleted": "Rola usunieta: {name}",
-    "role_builtin": "Wbudowanej roli nie mozna usunac: {name}",
-    "role_not_found": "Nie znaleziono roli: {name}",
-    "role_show": "Rola {name} ({chars} znakow):\n\n{preview}",
-    "role_prompt_too_long": "Prompt za dlugi: maksymalnie {limit} znakow.",
     "empty_answer": "(pusta odpowiedz)",
     "quote_header": "Odpowiedziana wiadomosc:\n{quoted}\n\nZadanie: ",
     "task_running": "W toku",
@@ -1968,8 +1727,6 @@ _PL = {
     "trigger_tools_cmd": ".db tools on/off - pokaz wywolania",
     "trigger_prompt_cmd": ".db prompt - prompt systemu, tylko wlasciciel",
     "trigger_settings_cmd": ".db settings - ustawienia, tylko wlasciciel",
-    "trigger_memory_cmd": ".db memory - status/wyczysc pamiec",
-    "trigger_role_cmd": ".db role - role promptu",
     "trigger_help_alias": ".db help - ta pomoc",
     "sanitizer_error": "[wyjscie ukryte: blad sanityzera]",
     "sanitizer_empty": "[wyjscie ukryte: pusta odpowiedz sanityzera]",
@@ -2032,16 +1789,12 @@ _PL = {
 
 _TR = {
     "btn_compact": 'Gecmisi sikistir',
-    "btn_role": 'Rol',
-    "btn_memory": 'Bellek dosyasi',
     "help_text": (
         "DanyBOT - komutlar:\n"
         "/help /start - yardim\n"
         "/clear - baglami temizle\n"
         "/settings - ayarlar\n"
         "/lang - dil degistir\n"
-        "/memory - bellek dosyasi\n"
-        "/role - prompt rolleri\n\n"
         "Model, akil yurutme, araclar, agent modu ve sistem promptu - /settings menusunde.\n\n"
         "Ayrica calisir: @bahset, bota yanitla."
     ),
@@ -2050,7 +1803,6 @@ _TR = {
     "cmd_settings": "Ayarlar",
     "cmd_task": "Gorev gunlugu",
     "cmd_lang": "Dil",
-    "cmd_memory": "Bellek dosyasi",
     "settings_title": "Ayarlar",
     "model_label": "Model",
     "reasoning_label": "Akil yurutme",
@@ -2099,32 +1851,12 @@ _TR = {
     "error_notice": "DanyAPI istek hatasi.",
     "interrupted_notice": "Istek kesildi.",
     "interrupted_stop_notice": "Istek durduruldu.",
-    "manual_memory_header": "Kullanici bellegi (elle yuklendi):",
-    "memory_saved": "Bellek {name} dosyasindan kaydedildi ({chars} karakter).",
-    "memory_empty": "Bellek ayarli degil. Bir metin dosyasi gonder.",
-    "memory_cleared": "Bellek temizlendi.",
-    "memory_status": "Bellek: {chars} karakter.\n\n{preview}",
-    "memory_file_rejected": "Dosya reddedildi: {kb} KB'a kadar metin dosyasi gerekli.",
-    "cmd_role": "Prompt rolu",
     "cmd_compact": "Baglami sikistir",
     "cmd_jailbreak": "Jailbreak degistir",
     "jailbreak_owner_only": "Jailbreak sadece sahibi icin.",
     "jailbreak_on": "Jailbreak acik.",
     "jailbreak_off": "Jailbreak kapali.",
     "jailbreak_status": "Jailbreak: {state}",
-    "role_header": "Prompt rolu: {name}",
-    "role_none": "Rol ayarlanmadi.",
-    "role_cleared": "Rol temizlendi.",
-    "role_set": "Rol: {name}",
-    "role_list_title": "Kullanilabilir roller:",
-    "role_list_empty": "Henuz rol yok. Ekle: /role add <ad> <prompt>",
-    "role_usage": "Kullanim: /role <ad> | /role off | /role add <ad> <prompt> | /role del <ad> | /role show <ad>",
-    "role_added": "Rol kaydedildi: {name} ({chars} karakter).",
-    "role_deleted": "Rol silindi: {name}",
-    "role_builtin": "Yerlesik rol silinemez: {name}",
-    "role_not_found": "Rol bulunamadi: {name}",
-    "role_show": "Rol {name} ({chars} karakter):\n\n{preview}",
-    "role_prompt_too_long": "Prompt cok uzun: en fazla {limit} karakter.",
     "empty_answer": "(bos yanit)",
     "quote_header": "Yanitlanan mesaj:\n{quoted}\n\nIstek: ",
     "task_running": "Devam ediyor",
@@ -2176,8 +1908,6 @@ _TR = {
     "trigger_tools_cmd": ".db tools on/off - arac cagrilari goster",
     "trigger_prompt_cmd": ".db prompt - sistem promptu, sadece sahip",
     "trigger_settings_cmd": ".db settings - ayarlar, sadece sahip",
-    "trigger_memory_cmd": ".db memory - durum/temizle",
-    "trigger_role_cmd": ".db role - prompt rolleri",
     "trigger_help_alias": ".db help - bu yardim",
     "sanitizer_error": "[cikti gizli: sanitizer hatasi]",
     "sanitizer_empty": "[cikti gizli: bos sanitizer yaniti]",
