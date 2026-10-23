@@ -2740,7 +2740,7 @@ async def _handler_impl(event: Any):
             await safe_reply(event, l10n.t("error_notice"))
 
 
-async def disconnect_quietly(timeout=10):
+async def disconnect_quietly(timeout=3):
     SESSIONS.cancel_all(reason=core.CANCEL_SHUTDOWN, logger=logger)
     await SESSIONS.drain(timeout)
     with contextlib.suppress(Exception):
@@ -2758,7 +2758,7 @@ async def close_ai():
 
 async def _proxy_candidates():
     try:
-        return await proxies.get_proxy_candidates(limit=40)
+        return await proxies.get_proxy_candidates(limit=5)
     except (OSError, ValueError, TypeError, RuntimeError) as exc:
         logger.warning("Не удалось получить прокси: %r", exc)
         return []
@@ -2811,7 +2811,7 @@ async def start_userbot():
             except AuthKeyError as exc:
                 logger.error("Сессия невалидна, подключение прервано: %s", exc)
                 with contextlib.suppress(Exception):
-                    await asyncio.wait_for(cast(Any, cli.disconnect()), timeout=10)
+                    await asyncio.wait_for(cast(Any, cli.disconnect()), timeout=3)
                 return
             except (
                 RPCError,
@@ -2831,7 +2831,7 @@ async def start_userbot():
                     type(exc).__name__,
                 )
                 with contextlib.suppress(Exception):
-                    await asyncio.wait_for(cast(Any, cli.disconnect()), timeout=10)
+                    await asyncio.wait_for(cast(Any, cli.disconnect()), timeout=3)
                 if proxy:
                     proxies.mark_bad_proxy(proxies.telethon_to_item(proxy))
         logger.warning("ДЦ %s недоступен, пробую следующий", dc["address"])
