@@ -2299,9 +2299,6 @@ async def _handler_impl(event: Any):
         return
 
     if command and command[0] in ("jailbreak", "jailbreak_status"):
-        if not is_private and sender_id not in OWNER_IDS:
-            await safe_reply(event, l10n.t("jailbreak_owner_only"))
-            return
         if command[0] == "jailbreak":
             if command[1]:
                 jailbreak_disabled.discard(chat_id)
