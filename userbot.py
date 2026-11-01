@@ -2299,7 +2299,7 @@ async def _handler_impl(event: Any):
         return
 
     if command and command[0] in ("jailbreak", "jailbreak_status"):
-        if sender_id not in OWNER_IDS:
+        if not is_private and sender_id not in OWNER_IDS:
             await safe_reply(event, l10n.t("jailbreak_owner_only"))
             return
         if command[0] == "jailbreak":
@@ -2341,14 +2341,14 @@ async def _handler_impl(event: Any):
         return
 
     if command and command[0] == "settings":
-        if sender_id not in OWNER_IDS:
+        if not is_private and sender_id not in OWNER_IDS:
             await safe_reply(event, l10n.t("settings_owner_only"))
             return
         await safe_reply(event, settings_report(chat_id))
         return
 
     if command and command[0] in core.VISIBILITY_COMMANDS:
-        if sender_id not in OWNER_IDS:
+        if not is_private and sender_id not in OWNER_IDS:
             await safe_reply(event, l10n.t("toggle_owner_only"))
             return
         text_out, changed = core.apply_visibility_command(
@@ -2360,7 +2360,7 @@ async def _handler_impl(event: Any):
         return
 
     if command and command[0] in ("reasoning_api", "reasoning_api_status"):
-        if sender_id not in OWNER_IDS:
+        if not is_private and sender_id not in OWNER_IDS:
             await safe_reply(event, l10n.t("toggle_owner_only"))
             return
         if command[0].endswith("_status"):
@@ -2379,7 +2379,7 @@ async def _handler_impl(event: Any):
         return
 
     if command and command[0] == "effort":
-        if sender_id not in OWNER_IDS:
+        if not is_private and sender_id not in OWNER_IDS:
             await safe_reply(event, l10n.t("toggle_owner_only"))
             return
         arg = command[1]
@@ -2400,7 +2400,7 @@ async def _handler_impl(event: Any):
         return
 
     if command and command[0] == "compact":
-        if sender_id not in OWNER_IDS:
+        if not is_private and sender_id not in OWNER_IDS:
             await safe_reply(event, l10n.t("compact_owner_only"))
             return
         climit = core.history_limit(
@@ -2442,7 +2442,11 @@ async def _handler_impl(event: Any):
         return
 
     if command:
-        if command[0] in core.OWNER_COMMANDS and sender_id not in OWNER_IDS:
+        if (
+            command[0] in core.OWNER_COMMANDS
+            and sender_id not in OWNER_IDS
+            and not is_private
+        ):
             await safe_reply(event, l10n.t("command_owner_only"))
             return
         resp = core.handle_command_state(

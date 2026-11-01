@@ -1037,20 +1037,22 @@ async def _handler_impl(event: Any):
         return
 
     if command and command[0] == "settings":
-        if sender_id not in userbot.OWNER_IDS:
+        if not is_private and sender_id not in userbot.OWNER_IDS:
             await safe_reply(event, l10n.t("settings_owner_only"))
             return
         try:
             await event.reply(
                 _settings_text(chat_id, is_private),
-                buttons=_settings_rows(chat_id, is_private),
+                buttons=_settings_rows(
+                    chat_id, is_private, sender_id in userbot.OWNER_IDS
+                ),
             )
         except (RPCError, OSError, ValueError, TypeError):
             logger.exception("Бот: не удалось отправить меню настроек")
         return
 
     if command and command[0] in ("jailbreak", "jailbreak_status"):
-        if sender_id not in userbot.OWNER_IDS:
+        if not is_private and sender_id not in userbot.OWNER_IDS:
             await safe_reply(event, l10n.t("jailbreak_owner_only"))
             return
         if command[0] == "jailbreak":
@@ -1068,7 +1070,7 @@ async def _handler_impl(event: Any):
         return
 
     if command and command[0] == "compact":
-        if sender_id not in userbot.OWNER_IDS:
+        if not is_private and sender_id not in userbot.OWNER_IDS:
             await safe_reply(event, l10n.t("compact_owner_only"))
             return
         climit = core.history_limit(
@@ -1105,7 +1107,7 @@ async def _handler_impl(event: Any):
         return
 
     if command and command[0] in ("reasoning_api", "reasoning_api_status"):
-        if sender_id not in userbot.OWNER_IDS:
+        if not is_private and sender_id not in userbot.OWNER_IDS:
             await safe_reply(event, l10n.t("toggle_owner_only"))
             return
         if command[0].endswith("_status"):
@@ -1124,7 +1126,7 @@ async def _handler_impl(event: Any):
         return
 
     if command and command[0] == "effort":
-        if sender_id not in userbot.OWNER_IDS:
+        if not is_private and sender_id not in userbot.OWNER_IDS:
             await safe_reply(event, l10n.t("toggle_owner_only"))
             return
         arg = command[1]
@@ -1149,7 +1151,7 @@ async def _handler_impl(event: Any):
         return
 
     if command and command[0] in core.VISIBILITY_COMMANDS:
-        if sender_id not in userbot.OWNER_IDS:
+        if not is_private and sender_id not in userbot.OWNER_IDS:
             await safe_reply(event, l10n.t("toggle_owner_only"))
             return
         text_out, changed = core.apply_visibility_command(
@@ -1161,7 +1163,11 @@ async def _handler_impl(event: Any):
         return
 
     if command:
-        if command[0] in core.OWNER_COMMANDS and sender_id not in userbot.OWNER_IDS:
+        if (
+            command[0] in core.OWNER_COMMANDS
+            and sender_id not in userbot.OWNER_IDS
+            and not is_private
+        ):
             await safe_reply(event, l10n.t("command_owner_only"))
             return
         resp = core.handle_command_state(
@@ -1400,7 +1406,7 @@ async def _handler_impl(event: Any):
             await safe_reply(event, l10n.t("error_notice"))
 
 
-def _settings_rows(chat_id, is_private=None) -> InlineKeyboardMarkup:
+def _settings_rows(chat_id, is_private=None, is_owner=False) -> InlineKeyboardMarkup:
     private = chat_id > 0 if is_private is None else bool(is_private)
     rows = [
         [
@@ -1453,7 +1459,7 @@ def _settings_rows(chat_id, is_private=None) -> InlineKeyboardMarkup:
             )
         ],
     ]
-    if private:
+    if private and is_owner:
         rows.append(
             [
                 InlineKeyboardButton(
@@ -1489,13 +1495,14 @@ def _settings_rows(chat_id, is_private=None) -> InlineKeyboardMarkup:
             )
         ]
     )
-    rows.append(
-        [
-            InlineKeyboardButton(
-                text=l10n.t("btn_system_prompt"), callback_data="settings:prompt"
-            )
-        ]
-    )
+    if is_owner:
+        rows.append(
+            [
+                InlineKeyboardButton(
+                    text=l10n.t("btn_system_prompt"), callback_data="settings:prompt"
+                )
+            ]
+        )
     return InlineKeyboardMarkup(inline_keyboard=rows)
 
 
@@ -1590,13 +1597,14 @@ async def _answer(event, text=None, alert=False) -> None:
 
 
 async def _edit_settings(event, chat_id, text=None, buttons=None) -> None:
+    is_owner = getattr(event, "sender_id", 0) in userbot.OWNER_IDS
     try:
         await event.edit(
             text if text is not None else _settings_text(chat_id, event.is_private),
             (
                 buttons
                 if buttons is not None
-                else _settings_rows(chat_id, event.is_private)
+                else _settings_rows(chat_id, event.is_private, is_owner)
             ),
         )
     except (RPCError, OSError, ValueError, TypeError, OverflowError) as exc:
@@ -1649,7 +1657,11 @@ async def _callback_handler_impl(event: Any):
     parts = raw_data.split(":", 2)
     action = parts[1].strip() if len(parts) > 1 else ""
     arg = parts[2].strip() if len(parts) > 2 else ""
-    if event.sender_id not in userbot.OWNER_IDS:
+    is_owner = event.sender_id in userbot.OWNER_IDS
+    if not is_owner and (
+        not event.is_private
+        or action in ("autonomous", "thread_new", "thread_chats", "prompt")
+    ):
         await _answer(event, l10n.t("settings_owner_only"), alert=True)
         return
     if action == "reasoning":
@@ -1698,9 +1710,6 @@ async def _callback_handler_impl(event: Any):
             userbot.jailbreak_disabled.add(chat_id)
         save_state()
     elif action == "compact":
-        if event.sender_id not in userbot.OWNER_IDS:
-            await _answer(event, l10n.t("compact_owner_only"), alert=True)
-            return
         climit = core.history_limit(
             chat_id,
             event.is_private,
