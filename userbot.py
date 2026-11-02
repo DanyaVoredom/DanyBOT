@@ -741,11 +741,14 @@ async def stream_with_tools(
     tools=None,
     sanitize_tools=True,
     unrestricted=False,
+    jailbreak_on=None,
     stats=None,
     on_progress=None,
     reasoning_effort=None,
     background_done_fn=None,
 ):
+    if jailbreak_on is None:
+        jailbreak_on = unrestricted
     working: list[dict[str, Any]] = [dict(m) for m in messages]
     rounds = 0
     all_parts: list[str] = []
@@ -869,7 +872,7 @@ async def stream_with_tools(
         if not tool_calls:
             answer = "".join(all_parts)
             if (
-                not unrestricted
+                not jailbreak_on
                 and refusal_retry < REFUSAL_RETRY_LIMIT
                 and _looks_like_refusal(answer)
             ):
@@ -935,7 +938,7 @@ async def stream_with_tools(
             )
             if slot["name"] in SANITIZED_TOOLS and sanitize_tools:
                 return await sanitize_tool_output(
-                    result, model, unrestricted=unrestricted
+                    result, model, unrestricted=jailbreak_on
                 )
             return result
 

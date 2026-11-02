@@ -1852,10 +1852,9 @@ async def stream_answer(
     import userbot as userbot_module
 
     unrestricted = (
-        owner_id is not None
-        and owner_id in userbot_module.OWNER_IDS
-        and chat_id not in userbot_module.jailbreak_disabled
+        owner_id is not None and owner_id in userbot_module.OWNER_IDS
     )
+    jailbreak_on = unrestricted and chat_id not in userbot_module.jailbreak_disabled
     state, render, on_delta, on_reasoning, on_tool = make_stream_callbacks(
         prefix, render_fn, edit_fn, chat_id, edit_interval
     )
@@ -1902,6 +1901,7 @@ async def stream_answer(
                     tools=tools,
                     sanitize_tools=userbot_module.SANITIZE_ENABLED,
                     unrestricted=unrestricted,
+                    jailbreak_on=jailbreak_on,
                     stats=stats,
                     on_progress=progress_fn,
                     reasoning_effort=reasoning_effort,
