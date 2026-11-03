@@ -1053,6 +1053,9 @@ async def _handler_impl(event: Any):
 
     if command and command[0] in ("jailbreak", "jailbreak_status"):
         if command[0] == "jailbreak":
+            if sender_id not in userbot.OWNER_IDS:
+                await safe_reply(event, l10n.t("jailbreak_owner_only"))
+                return
             if command[1]:
                 userbot.jailbreak_disabled.discard(chat_id)
             else:
@@ -1657,10 +1660,9 @@ async def _callback_handler_impl(event: Any):
     is_owner = event.sender_id in userbot.OWNER_IDS
     if (
         not is_owner
-        and action != "jailbreak"
         and (
             not event.is_private
-            or action in ("autonomous", "thread_new", "thread_chats", "prompt")
+            or action in ("autonomous", "thread_new", "thread_chats", "prompt", "jailbreak")
         )
     ):
         await _answer(event, l10n.t("settings_owner_only"), alert=True)

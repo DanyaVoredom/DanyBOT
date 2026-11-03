@@ -1858,6 +1858,11 @@ async def stream_answer(
     state, render, on_delta, on_reasoning, on_tool = make_stream_callbacks(
         prefix, render_fn, edit_fn, chat_id, edit_interval
     )
+
+    def reset_answer():
+        state["answer_parts"].clear()
+        state["last_edit"] = 0.0
+
     placeholder_id = None
     if self_edit_id is not None:
         state["edit_id"] = self_edit_id
@@ -1906,6 +1911,7 @@ async def stream_answer(
                     on_progress=progress_fn,
                     reasoning_effort=reasoning_effort,
                     background_done_fn=background_done_fn,
+                    on_reset=reset_answer,
                 )
         except caught as exc:
             error = exc
