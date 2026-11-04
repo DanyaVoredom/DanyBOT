@@ -1732,16 +1732,18 @@ async def refresh_models(force=False):
         ):
             return
         ids = []
+        sdk_ok = False
         try:
             result = await asyncio.wait_for(ai.models.list(), timeout=MODELS_TIMEOUT)
             ids = _model_ids(getattr(result, "data", None) or [])
+            sdk_ok = True
         except (TimeoutError, OpenAIError, OSError, ValueError, TypeError, AttributeError) as exc:
             logger.warning(
                 "Список моделей через SDK недоступен: %s: %s",
                 type(exc).__name__,
                 exc,
             )
-        if not ids:
+        if not ids and sdk_ok:
             try:
                 ids = _model_ids(await _fetch_models_http())
             except (httpx.HTTPError, OSError, ValueError, TypeError) as exc:

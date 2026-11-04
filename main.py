@@ -47,11 +47,25 @@ async def _flush_savers():
             await step()
 
 
+_BACKGROUND: set[asyncio.Task] = set()
+
+
+def _spawn(coro) -> asyncio.Task:
+    task = asyncio.create_task(coro)
+    _BACKGROUND.add(task)
+    task.add_done_callback(_BACKGROUND.discard)
+    return task
+
+
+async def _refresh_models_task() -> None:
+    with contextlib.suppress(Exception, asyncio.CancelledError):
+        await userbot.refresh_models()
+
+
 async def run():
     userbot.load_state()
     userbot.load_history()
-    with contextlib.suppress(Exception, asyncio.CancelledError):
-        await userbot.refresh_models()
+    _spawn(_refresh_models_task())
 
     if not userbot.OWNER_IDS:
         logger.error(
