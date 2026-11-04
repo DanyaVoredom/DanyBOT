@@ -122,6 +122,16 @@ def cache_key(messages: list[dict[str, Any]], model: str) -> str:
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:64]
 
 
+def stable_cache_key(messages: list[dict[str, Any]], model: str, chat_id=0) -> str:
+    system = ""
+    for msg in messages:
+        if msg.get("role") == "system":
+            system = str(msg.get("content", ""))
+            break
+    raw = f"{chat_id}\n{model}\n{system}"
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:64]
+
+
 _T = {
     "btn_compact": 'Compaction',
     "help_text": (

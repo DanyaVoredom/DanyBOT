@@ -711,8 +711,10 @@ def parse_state_data(data):
         "reasoning_shown": reasoning_shown,
         "tools_shown": tools_shown,
         "reasoning_off": reasoning_off,
+        "reasoning_on": _int_set(data.get("reasoning_on", [])),
         "reasoning_efforts": _int_map(data.get("reasoning_efforts", {})),
         "jailbreak_disabled": _int_set(data.get("jailbreak_disabled", [])),
+        "jailbreak_on": _int_set(data.get("jailbreak_on", [])),
         "tasks": data.get("tasks", {}),
         "threads": _threads_map(data.get("threads", {})),
         "active_threads": _int_int_map(data.get("active_threads", {})),
@@ -886,8 +888,10 @@ _MODE_KEYS = (
     "reasoning_shown",
     "tools_shown",
     "reasoning_off",
+    "reasoning_on",
     "reasoning_efforts",
     "jailbreak_disabled",
+    "jailbreak_on",
     "threads",
     "active_threads",
     "thread_seq",
@@ -1031,8 +1035,10 @@ def load_state_into(store, scope, logger=None, journal=None):
     store.reasoning_shown = state["reasoning_shown"]
     store.tools_shown = state["tools_shown"]
     store.reasoning_off = state["reasoning_off"]
+    store.reasoning_on = state["reasoning_on"]
     store.reasoning_efforts = state["reasoning_efforts"]
     store.jailbreak_disabled = state["jailbreak_disabled"]
+    store.jailbreak_on = state["jailbreak_on"]
     store.threads = state.get("threads", {})
     store.active_threads = state.get("active_threads", {})
     store.thread_seq = state.get("thread_seq", 0)
@@ -1049,8 +1055,10 @@ def save_state_from(store, scope, logger, journal=None) -> bool:
         "reasoning_shown": store.reasoning_shown,
         "tools_shown": store.tools_shown,
         "reasoning_off": store.reasoning_off,
+        "reasoning_on": store.reasoning_on,
         "reasoning_efforts": store.reasoning_efforts,
         "jailbreak_disabled": store.jailbreak_disabled,
+        "jailbreak_on": store.jailbreak_on,
         "threads": store.threads,
         "active_threads": store.active_threads,
         "thread_seq": store.thread_seq,
@@ -1305,21 +1313,29 @@ def history_for(chat_history, chat_id, limit) -> deque:
     return fresh
 
 
-HISTORY_CHAR_LIMIT = max(1000, _env_int("HISTORY_CHAR_LIMIT", 10000))
+HISTORY_CHAR_LIMIT = max(1000, _env_int("HISTORY_CHAR_LIMIT", 12000))
 
 
 def trim_messages(messages, char_limit=None):
     limit = HISTORY_CHAR_LIMIT if char_limit is None else char_limit
     if limit <= 0:
         return list(messages)
+    sized = []
+    for item in messages:
+        content = item.get("content", "")
+        size = len(content) if isinstance(content, str) else 0
+        sized.append((item, size))
+    total = sum(size for _item, size in sized)
+    if total <= limit:
+        return [item for item, _size in sized]
+    target = max(1, limit // 2)
     kept = []
-    total = 0
-    for item in reversed(messages):
-        size = len(str(item.get("content", "")))
-        if kept and total + size > limit:
+    kept_total = 0
+    for item, size in reversed(sized):
+        if kept and kept_total + size > target:
             break
         kept.append(item)
-        total += size
+        kept_total += size
     kept.reverse()
     return kept
 
@@ -1366,7 +1382,13 @@ async def append_group_history(chat_id, content, chat_history, group_limit, ctx_
 
 
 def make_stream_callbacks(
-    prefix, render_fn, edit_text_fn, chat_id, edit_interval, tool_edit_interval=5.0
+    prefix,
+    render_fn,
+    edit_text_fn,
+    chat_id,
+    edit_interval,
+    tool_edit_interval=5.0,
+    clean_fn=None,
 ):
     state = {
         "answer_parts": [],
@@ -1377,11 +1399,14 @@ def make_stream_callbacks(
     }
 
     def render():
+        answer = "".join(state["answer_parts"])
+        if clean_fn is not None:
+            answer = clean_fn(answer)
         return render_fn(
             prefix,
             state["reasoning_parts"],
             state["tool_parts"],
-            "".join(state["answer_parts"]),
+            answer,
         )
 
     async def _maybe_edit(min_interval=None):
@@ -1448,7 +1473,13 @@ async def append_message_context(
         )
         async with store.ctx_lock:
             hist = history_for(store.chat_history, chat_id, limit)
-            hist.append({"role": role, "content": content})
+            if not (
+                role == "assistant"
+                and hist
+                and hist[-1].get("role") == "assistant"
+                and hist[-1].get("content") == content
+            ):
+                hist.append({"role": role, "content": content})
     except BaseException:
         store.seen_msg_keys.discard(key)
         raise
@@ -1854,9 +1885,14 @@ async def stream_answer(
     unrestricted = (
         owner_id is not None and owner_id in userbot_module.OWNER_IDS
     )
-    jailbreak_on = unrestricted and chat_id not in userbot_module.jailbreak_disabled
+    jailbreak_on = unrestricted and userbot_module.jailbreak_active(chat_id)
     state, render, on_delta, on_reasoning, on_tool = make_stream_callbacks(
-        prefix, render_fn, edit_fn, chat_id, edit_interval
+        prefix,
+        render_fn,
+        edit_fn,
+        chat_id,
+        edit_interval,
+        clean_fn=lambda text: userbot_module.strip_model_echo(text, model),
     )
 
     def reset_answer():
@@ -1916,7 +1952,9 @@ async def stream_answer(
         except caught as exc:
             error = exc
         except asyncio.CancelledError:
-            partial = "".join(state["answer_parts"])
+            partial = userbot_module.strip_model_echo(
+                "".join(state["answer_parts"]), model
+            )
             reason = ""
             if cancel_reason_fn is not None:
                 with contextlib.suppress(Exception):
@@ -1948,6 +1986,7 @@ async def stream_answer(
                 await asyncio.shield(deliver(text))
             raise
         full_answer = result or "".join(state["answer_parts"])
+        full_answer = userbot_module.strip_model_echo(full_answer, model)
         error_detail = (
             _format_error_for_user(error)
             if isinstance(error, userbot_module.OpenAIError)

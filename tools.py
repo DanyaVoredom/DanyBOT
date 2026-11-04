@@ -336,7 +336,7 @@ def render_response(
     return text
 
 
-TOOLS: list[dict[str, Any]] = [
+CHAT_TOOLS_ALL: list[dict[str, Any]] = [
     {
         "type": "function",
         "function": {
@@ -360,40 +360,9 @@ TOOLS: list[dict[str, Any]] = [
     {
         "type": "function",
         "function": {
-            "name": "get_user_info",
-            "description": "Информация о пользователе по username или id",
-            "parameters": {
-                "type": "object",
-                "properties": {"handle": {"type": "string"}},
-                "required": ["handle"],
-            },
-        },
-    },
-    {
-        "type": "function",
-        "function": {
             "name": "get_profile",
             "description": "Информация о своём аккаунте",
             "parameters": {"type": "object", "properties": {}},
-        },
-    },
-    {
-        "type": "function",
-        "function": {
-            "name": "run_shell",
-            "description": "Выполнить команду в shell и вернуть stdout/stderr",
-            "parameters": {
-                "type": "object",
-                "properties": {
-                    "command": {"type": "string"},
-                    "timeout": {"type": "integer", "minimum": 1, "maximum": 300},
-                    "cwd": {
-                        "type": "string",
-                        "description": "Рабочий каталог внутри разрешённого корня",
-                    },
-                },
-                "required": ["command"],
-            },
         },
     },
     {
@@ -458,14 +427,7 @@ TOOLS: list[dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "run_subagent",
-            "description": (
-                "Запустить одного или нескольких универсальных субагентов. "
-                "Субагенты работают автономно и параллельно, каждый со своим "
-                "набором инструментов. По умолчанию доступны чтение, поиск, "
-                "время, статистика и веб. В автономном режиме "
-                "владельца субагент наследует инструменты сессии, кроме "
-                "run_subagent. Вернуть результаты всех задач."
-            ),
+            "description": "Запустить субагентов параллельно и вернуть результаты",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -478,29 +440,6 @@ TOOLS: list[dict[str, Any]] = [
                         "items": {"type": "string"},
                         "description": "Список задач для параллельного запуска",
                     },
-                    "system": {
-                        "type": "string",
-                        "description": "Системная инструкция субагента",
-                    },
-                    "model": {"type": "string"},
-                    "tools": {
-                        "type": "array",
-                        "items": {"type": "string"},
-                        "description": "Разрешённые инструменты (по умолчанию все)",
-                    },
-                    "concurrency": {
-                        "type": "integer",
-                        "minimum": 1,
-                        "maximum": 16,
-                    },
-                    "max_rounds": {
-                        "type": "integer",
-                        "minimum": 1,
-                        "description": (
-                            "Сколько раундов инструментов разрешить. "
-                            "Без значения раундов не ограничено."
-                        ),
-                    },
                 },
             },
         },
@@ -511,11 +450,29 @@ TOOLS: list[dict[str, Any]] = [
 RUN_SUBAGENT_TOOL_NAMES = ("run_subagent",)
 
 RUN_SUBAGENT_TOOLS: list[dict[str, Any]] = [
-    item for item in TOOLS if item["function"]["name"] in RUN_SUBAGENT_TOOL_NAMES
+    item
+    for item in CHAT_TOOLS_ALL
+    if item["function"]["name"] in RUN_SUBAGENT_TOOL_NAMES
 ]
 
-TOOLS = [
-    item for item in TOOLS if item["function"]["name"] not in RUN_SUBAGENT_TOOL_NAMES
+TOOLS_EXTENDED = core._env_bool("TOOLS_EXTENDED", False)
+
+CHAT_TOOL_NAMES = ("web_search", "fetch_url")
+
+AUX_TOOL_NAMES = (
+    "evaluate",
+    "get_chat_info",
+    "get_profile",
+    "get_time",
+    "text_stats",
+    "get_bot_stats",
+)
+
+TOOLS: list[dict[str, Any]] = [
+    item
+    for item in CHAT_TOOLS_ALL
+    if item["function"]["name"] in CHAT_TOOL_NAMES
+    or (TOOLS_EXTENDED and item["function"]["name"] in AUX_TOOL_NAMES)
 ]
 
 FILE_TOOL_NAMES = (

@@ -63,6 +63,9 @@ messages_chats: set[int] = set()
 reasoning_shown: set[int] = set()
 tools_shown: set[int] = set()
 reasoning_off: set[int] = set()
+reasoning_on: set[int] = set()
+jailbreak_disabled: set[int] = set()
+jailbreak_on: set[int] = set()
 reasoning_efforts: dict[int, str] = {}
 business_connections: dict[str, int] = {}
 threads: dict[int, dict[int, dict]] = {}
@@ -1058,13 +1061,15 @@ async def _handler_impl(event: Any):
                 return
             if command[1]:
                 userbot.jailbreak_disabled.discard(chat_id)
+                userbot.jailbreak_on.add(chat_id)
             else:
+                userbot.jailbreak_on.discard(chat_id)
                 userbot.jailbreak_disabled.add(chat_id)
-            save_state()
+            userbot.save_state()
         state = (
-            l10n.t("state_off")
-            if chat_id in userbot.jailbreak_disabled
-            else l10n.t("state_on")
+            l10n.t("state_on")
+            if userbot.jailbreak_active(chat_id)
+            else l10n.t("state_off")
         )
         await safe_reply(event, l10n.t("jailbreak_status", state=state))
         return
@@ -1110,18 +1115,23 @@ async def _handler_impl(event: Any):
         if not is_private and sender_id not in userbot.OWNER_IDS:
             await safe_reply(event, l10n.t("toggle_owner_only"))
             return
+        enabled = reasoning_enabled(chat_id)
         if command[0].endswith("_status"):
-            state = (
-                l10n.t("state_off") if chat_id in reasoning_off else l10n.t("state_on")
-            )
+            state = l10n.t("state_on") if enabled else l10n.t("state_off")
             await safe_reply(event, f"{l10n.t('reasoning_api_label')}: {state}")
             return
         if command[1]:
             reasoning_off.discard(chat_id)
+            reasoning_on.add(chat_id)
         else:
+            reasoning_on.discard(chat_id)
             reasoning_off.add(chat_id)
         save_state()
-        state = l10n.t("state_off") if chat_id in reasoning_off else l10n.t("state_on")
+        state = (
+            l10n.t("state_on")
+            if reasoning_enabled(chat_id)
+            else l10n.t("state_off")
+        )
         await safe_reply(event, f"{l10n.t('reasoning_api_label')}: {state}")
         return
 
@@ -1133,7 +1143,7 @@ async def _handler_impl(event: Any):
         if not arg:
             current_effort = reasoning_efforts.get(
                 chat_id, userbot.DEFAULT_REASONING_EFFORT
-            )
+            ) or l10n.t("state_off")
             await safe_reply(event, f"{l10n.t('effort_label')}: {current_effort}")
             return
         value = arg.strip().lower()
@@ -1170,6 +1180,8 @@ async def _handler_impl(event: Any):
         ):
             await safe_reply(event, l10n.t("command_owner_only"))
             return
+        if command[0] in ("model", "models"):
+            await userbot.refresh_models()
         resp = core.handle_command_state(
             command,
             chat_id,
@@ -1428,7 +1440,11 @@ def _settings_rows(chat_id, is_private=None, is_owner=False) -> InlineKeyboardMa
             InlineKeyboardButton(
                 text=l10n.t(
                     "btn_reasoning_api",
-                    state=_off_on_label(chat_id, reasoning_off),
+                    state=(
+                        l10n.t("state_on")
+                        if reasoning_enabled(chat_id)
+                        else l10n.t("state_off")
+                    ),
                 ),
                 callback_data="settings:reasoning_api",
             )
@@ -1450,9 +1466,9 @@ def _settings_rows(chat_id, is_private=None, is_owner=False) -> InlineKeyboardMa
                 text=l10n.t(
                     "btn_jailbreak",
                     state=(
-                        l10n.t("state_off")
-                        if chat_id in userbot.jailbreak_disabled
-                        else l10n.t("state_on")
+                        l10n.t("state_on")
+                        if userbot.jailbreak_active(chat_id)
+                        else l10n.t("state_off")
                     ),
                 ),
                 callback_data="settings:jailbreak",
@@ -1573,18 +1589,25 @@ def _on_off_label(chat_id, active) -> str:
     return l10n.t("state_on") if chat_id in active else l10n.t("state_off")
 
 
-def _off_on_label(chat_id, disabled) -> str:
-    return l10n.t("state_off") if chat_id in disabled else l10n.t("state_on")
+def reasoning_enabled(chat_id) -> bool:
+    if chat_id in reasoning_on:
+        return True
+    if chat_id in reasoning_off:
+        return False
+    return userbot.REASONING_ENABLED
 
 
 def _reasoning_effort_label(chat_id) -> str:
-    return reasoning_efforts.get(chat_id, userbot.DEFAULT_REASONING_EFFORT)
+    return (
+        reasoning_efforts.get(chat_id, userbot.DEFAULT_REASONING_EFFORT)
+        or l10n.t("state_off")
+    )
 
 
 def _reasoning_effort_for(chat_id):
-    if chat_id in reasoning_off:
-        return None
-    return reasoning_efforts.get(chat_id, userbot.DEFAULT_REASONING_EFFORT)
+    if not reasoning_enabled(chat_id):
+        return userbot.REASONING_OFF_VALUE or None
+    return reasoning_efforts.get(chat_id, userbot.DEFAULT_REASONING_EFFORT) or None
 
 
 def _settings_text(chat_id=None, is_private=None):
@@ -1671,7 +1694,12 @@ async def _callback_handler_impl(event: Any):
         await _toggle(chat_id, reasoning_shown)
         save_state()
     elif action == "reasoning_api":
-        await _toggle(chat_id, reasoning_off)
+        if reasoning_enabled(chat_id):
+            reasoning_on.discard(chat_id)
+            reasoning_off.add(chat_id)
+        else:
+            reasoning_off.discard(chat_id)
+            reasoning_on.add(chat_id)
         save_state()
     elif action == "effort":
         async with ctx_lock:
@@ -1707,11 +1735,13 @@ async def _callback_handler_impl(event: Any):
         await _answer(event, _threads_report(chat_id), alert=True)
         return
     elif action == "jailbreak":
-        if chat_id in userbot.jailbreak_disabled:
-            userbot.jailbreak_disabled.discard(chat_id)
-        else:
+        if userbot.jailbreak_active(chat_id):
+            userbot.jailbreak_on.discard(chat_id)
             userbot.jailbreak_disabled.add(chat_id)
-        save_state()
+        else:
+            userbot.jailbreak_disabled.discard(chat_id)
+            userbot.jailbreak_on.add(chat_id)
+        userbot.save_state()
     elif action == "compact":
         climit = core.history_limit(
             chat_id,
@@ -1782,12 +1812,14 @@ async def _callback_handler_impl(event: Any):
         await _edit_settings(event, chat_id)
         return
     elif action == "model":
+        await userbot.refresh_models()
         await _answer(event, l10n.t("model_select"))
         await _edit_settings(
             event, chat_id, l10n.t("model_title"), _model_rows(chat_id)
         )
         return
     elif action == "models":
+        await userbot.refresh_models()
         await _answer(event)
         await safe_reply(
             event,

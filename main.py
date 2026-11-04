@@ -51,7 +51,9 @@ async def run():
     userbot.load_state()
     userbot.load_history()
     with contextlib.suppress(Exception, asyncio.CancelledError):
-        await asyncio.wait_for(userbot.refresh_models(), timeout=10)
+        await asyncio.wait_for(
+            userbot.refresh_models(), timeout=userbot.MODELS_TIMEOUT + 5
+        )
 
     if not userbot.OWNER_IDS:
         logger.error(
