@@ -118,6 +118,32 @@ def trim_model_answer(text, chat_id):
     return text[: min(stops)].rstrip()
 
 
+_SCRIPT_CYR = re.compile(r"[А-Яа-яЁё]")
+_SCRIPT_LAT = re.compile(r"[A-Za-z]")
+_SCRIPT_CJK = re.compile(r"[\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af]")
+
+
+def looks_degenerate(text):
+    if len(text) > 6000:
+        return True
+    total = 0
+    mixed = 0
+    for token in text.split():
+        kinds = 0
+        if _SCRIPT_CYR.search(token):
+            kinds += 1
+        if _SCRIPT_LAT.search(token):
+            kinds += 1
+        if _SCRIPT_CJK.search(token):
+            kinds += 1
+        if not kinds:
+            continue
+        total += 1
+        if kinds > 1:
+            mixed += 1
+    return total >= 8 and mixed / total >= 0.3
+
+
 def cut_repetition(text, min_unit=24, max_unit=160, times=3):
     count = len(text)
     limit = min(max_unit, count // times)
@@ -884,6 +910,13 @@ async def stream_with_tools(
             _report_progress(on_progress, rounds, calls_made, reason)
             answer = strip_model_echo("".join(all_parts), model)
             note = l10n.t("round_limit_note", limit=TOOL_MAX_ROUNDS)
+            if looks_degenerate(answer):
+                logger.warning(
+                    "Модель %s выдала мусор в чате %s, ответ отброшен",
+                    model,
+                    chat_id,
+                )
+                return note
             return f"{answer}\n\n{note}" if answer.strip() else note
         rounds += 1
         tool_calls: dict[int, dict[str, str]] = {}
@@ -1091,6 +1124,17 @@ async def stream_with_tools(
                     await on_delta(REFUSAL_PREFILL)
                 _report_progress(on_progress, rounds, calls_made)
                 continue
+            if looks_degenerate(answer):
+                logger.warning(
+                    "Модель %s выдала мусор в чате %s, ответ отброшен",
+                    model,
+                    chat_id,
+                )
+                all_parts.clear()
+                content_parts.clear()
+                if on_reset is not None:
+                    on_reset()
+                return ""
             if not answer.strip() and fallback_answer.strip():
                 answer = fallback_answer
             if (
