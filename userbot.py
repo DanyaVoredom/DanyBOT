@@ -2997,7 +2997,7 @@ async def _handler_impl(event: Any):
         else:
             live = [*cached, {"role": "user", "content": user_content}]
     if is_private:
-        history_anchors = {raw_prompt}
+        history_anchors = {raw_prompt} if raw_prompt else set()
         role_stripped = strip_role_tag(raw_prompt)
         if role_stripped:
             history_anchors.add(role_stripped)
