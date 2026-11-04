@@ -1937,7 +1937,10 @@ async def stream_answer(
                     logger.warning(
                         "финальный edit не удался, отправляю ответ новым сообщением"
                     )
-                delivered = bool(await reply_fn(event, text))
+                fallback = text
+                if is_self and prefix and fallback.startswith(prefix):
+                    fallback = fallback[len(prefix) :].strip()
+                delivered = bool(await reply_fn(event, fallback or text))
         elif not is_self:
             delivered = bool(await reply_fn(event, text))
         return delivered

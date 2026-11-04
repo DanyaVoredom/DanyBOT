@@ -84,6 +84,21 @@ def strip_model_echo(text, model):
     return value if value.strip() else text
 
 
+_MODEL_MARKER_RE = re.compile(r"\n\n([^\n:]{1,80}):\n\n")
+
+
+def has_model_answer_marker(text, chat_id):
+    current = str(model_for(chat_id) or "").lower()
+    if current and f"\n\n{current}:\n\n" in text.lower():
+        return True
+    known = {str(name).lower() for name in MODELS}
+    for match in _MODEL_MARKER_RE.finditer(text):
+        label = match.group(1).strip("*_`'\" ").lower()
+        if label in known:
+            return True
+    return False
+
+
 def cut_repetition(text, min_unit=24, max_unit=160, times=3):
     count = len(text)
     limit = min(max_unit, count // times)
@@ -2510,6 +2525,8 @@ async def _handler_impl(event: Any):
     )
     if not text and not has_image:
         return
+    if getattr(message, "edit_date", None) is not None:
+        return
     msg_id = message.id
     chat_id = event.chat_id
     if chat_id is None:
@@ -2557,6 +2574,9 @@ async def _handler_impl(event: Any):
             await _run_osint(event, target, chat_id, deep=deep)
             return
     triggered = bool(TRIGGER_RE.search(text))
+    if is_self and triggered and has_model_answer_marker(text, chat_id):
+        logger.info("Пропускаю собственный ответ в чате %s", chat_id)
+        return
     now = time.monotonic()
 
     if command and command[0] in ("ignore", "unignore"):
@@ -2828,7 +2848,9 @@ async def _handler_impl(event: Any):
     if is_self:
         core.check_cooldown(chat_id, now, COOLDOWN, last_chat_activity)
 
-    logger.info("Запрос из чата %s от %s: %s", chat_id, sender_id, text[:100])
+    logger.info(
+        "Запрос из чата %s от %s: %s", chat_id, sender_id, " ".join(text[:100].split())
+    )
 
     prompt = TRIGGER_RE.sub("", text, count=1).strip()
 
