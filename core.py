@@ -13,7 +13,7 @@ from collections.abc import Callable
 from typing import Any
 
 from dotenv import load_dotenv
-from telethon.errors import FloodWaitError, RPCError
+from telethon.errors import FloodWaitError, MessageNotModifiedError, RPCError
 
 import l10n
 import storage
@@ -1188,6 +1188,8 @@ async def edit_text(client, chat_id, msg_id, text, attempts, logger=None):
                 )
             await asyncio.sleep(min(e.seconds, 30))
             continue
+        except MessageNotModifiedError:
+            return True
         except (RPCError, OSError, ValueError, TypeError) as exc:
             last_error = f"{type(exc).__name__}: {exc}"
             if logger is not None:
@@ -1459,7 +1461,7 @@ async def append_message_context(
     try:
         stripped = strip_trigger_fn(text, triggered) or text.strip()
         if is_self:
-            role = "user" if triggered else "assistant"
+            role = "user"
             content = strip_role_fn(stripped)
         else:
             role = "user"

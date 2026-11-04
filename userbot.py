@@ -84,6 +84,22 @@ def strip_model_echo(text, model):
     return value if value.strip() else text
 
 
+def cut_repetition(text, min_unit=24, max_unit=160, times=3):
+    count = len(text)
+    limit = min(max_unit, count // times)
+    for unit in range(min_unit, limit + 1):
+        chunk = text[-unit:]
+        if not text.endswith(chunk * times):
+            continue
+        start = count - unit * times
+        while start - unit >= 0 and text[start - unit : start] == chunk:
+            start -= unit
+        if start <= 0:
+            return chunk.strip()
+        return text[:start].rstrip()
+    return None
+
+
 API_ID = _env_int("API_ID", 0)
 API_HASH = _env_str("API_HASH", "")
 SESSION_NAME = _env_str("SESSION_NAME", "session")
@@ -146,6 +162,7 @@ LIVE_HISTORY_LIMIT = max(2, _env_int("LIVE_HISTORY_LIMIT", 40))
 MAX_TOKENS = max(64, _env_int("MAX_TOKENS", 4096))
 MAX_REQUEST_LEN = max(100, _env_int("MAX_REQUEST_LEN", 20000))
 TOOL_MAX_ROUNDS = max(1, _env_int("TOOL_MAX_ROUNDS", 12))
+STREAM_MAX_TOKENS = max(64, _env_int("STREAM_MAX_TOKENS", 1024))
 REQUEST_TIMEOUT = max(10.0, _env_float("REQUEST_TIMEOUT", 600.0))
 AI_RETRY_ATTEMPTS = max(1, _env_int("AI_RETRY_ATTEMPTS", 2))
 COOLDOWN = max(0.0, _env_float("COOLDOWN", 0.0))
@@ -700,7 +717,7 @@ def _is_stream_truncation(exc: BaseException) -> bool:
 PROMPT_CACHE_ENABLED = _env_bool("PROMPT_CACHE_ENABLED", True)
 STREAM_USAGE = _env_bool("STREAM_USAGE", True)
 CACHE_LOG_ENABLED = _env_bool("CACHE_LOG_ENABLED", True)
-TEMPERATURE = min(2.0, max(0.0, _env_float("TEMPERATURE", 0.0)))
+TEMPERATURE = min(2.0, max(0.0, _env_float("TEMPERATURE", 0.3)))
 TEMPERATURE_FALLBACK = min(
     2.0, max(0.0, _env_float("TEMPERATURE_FALLBACK", 0.1))
 )
@@ -833,6 +850,7 @@ async def stream_with_tools(
         content_parts = []
         head_parts: list[str] = []
         head_len = 0
+        loop_hits = 0
         head_flushed = not buffer_head
 
         cache_key_val = (
@@ -848,7 +866,7 @@ async def stream_with_tools(
                 "model": model,
                 "messages": cast(Any, messages),
                 "temperature": temperature_state[0],
-                "max_tokens": MAX_TOKENS,
+                "max_tokens": STREAM_MAX_TOKENS,
                 "stream": True,
                 "tools": cast(Any, tools if tools is not None else TOOLS),
             }
@@ -917,6 +935,29 @@ async def stream_with_tools(
                                     strip_model_echo("".join(head_parts), model)
                                 )
                                 head_parts.clear()
+                        loop_hits += 1
+                        if loop_hits >= 8:
+                            loop_hits = 0
+                            current = "".join(content_parts)
+                            cut = cut_repetition(current)
+                            if cut is not None:
+                                combined = "".join(all_parts)
+                                prior = combined[: len(combined) - len(current)]
+                                cleaned = (prior + cut).rstrip()
+                                all_parts[:] = [cleaned]
+                                content_parts.clear()
+                                content_parts.append(cut)
+                                head_parts.clear()
+                                head_len = 0
+                                head_flushed = True
+                                if on_reset is not None:
+                                    on_reset()
+                                await on_delta(cleaned)
+                                logger.info(
+                                    "Обнаружено зацикливание в чате %s, ответ обрезан",
+                                    chat_id,
+                                )
+                                break
                     if delta and delta.tool_calls:
                         emitted_output = True
                         for tc in delta.tool_calls:
@@ -961,6 +1002,7 @@ async def stream_with_tools(
                     tool_calls.clear()
                     head_parts.clear()
                     head_len = 0
+                    loop_hits = 0
                 if not retry_stream:
                     if not head_flushed and head_parts:
                         head_flushed = True
@@ -1300,12 +1342,17 @@ def _make_background_done(sender_id):
 
 async def _background_deliver(chat_id, text, sender_id) -> None:
     try:
-        await get_client().send_message(chat_id, text)
+        sent = await get_client().send_message(chat_id, text)
     except (RPCError, OSError, ValueError, TypeError) as exc:
         logger.warning(
             "Не удалось отправить уведомление о фоновых задачах в %s: %r", chat_id, exc
         )
         return
+    sent_id = getattr(sent, "id", None)
+    if sent_id is not None:
+        core._remember_key(
+            recent_reply_ids, (chat_id, sent_id), core.MAX_RECENT_IDS
+        )
     if not background_chain_take(chat_id):
         logger.warning("Цепочка фоновых задач в чате %s остановлена", chat_id)
         return
