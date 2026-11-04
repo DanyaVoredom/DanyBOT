@@ -700,6 +700,10 @@ def _is_stream_truncation(exc: BaseException) -> bool:
 PROMPT_CACHE_ENABLED = _env_bool("PROMPT_CACHE_ENABLED", True)
 STREAM_USAGE = _env_bool("STREAM_USAGE", True)
 CACHE_LOG_ENABLED = _env_bool("CACHE_LOG_ENABLED", True)
+TEMPERATURE = min(2.0, max(0.0, _env_float("TEMPERATURE", 0.0)))
+TEMPERATURE_FALLBACK = min(
+    2.0, max(0.0, _env_float("TEMPERATURE_FALLBACK", 0.1))
+)
 REASONING_ENABLED = _env_bool("REASONING_ENABLED", False)
 REASONING_OFF_VALUE = _env_str("REASONING_OFF_VALUE", "none").strip().lower()
 REASONING_EFFORTS = ("low", "medium", "high", "max")
@@ -815,6 +819,7 @@ async def stream_with_tools(
     refusal_retry = 0
     fallback_answer = ""
     buffer_head = True
+    temperature_state = [TEMPERATURE]
     python_intent = _mentions_python(working)
     while True:
         if rounds >= TOOL_MAX_ROUNDS:
@@ -842,7 +847,7 @@ async def stream_with_tools(
             kwargs: dict[str, Any] = {
                 "model": model,
                 "messages": cast(Any, messages),
-                "temperature": 0.7,
+                "temperature": temperature_state[0],
                 "max_tokens": MAX_TOKENS,
                 "stream": True,
                 "tools": cast(Any, tools if tools is not None else TOOLS),
@@ -937,6 +942,21 @@ async def stream_with_tools(
                     and (core.is_transient_ai_error(exc) or truncated)
                     and stream_retry < policy_attempts - 1
                 )
+                if (
+                    not retry_stream
+                    and not emitted_output
+                    and temperature_state[0] == TEMPERATURE
+                    and TEMPERATURE_FALLBACK != TEMPERATURE
+                ):
+                    temperature_state[0] = TEMPERATURE_FALLBACK
+                    retry_stream = True
+                    retry_delay = 0.0
+                    stream_retry = 0
+                    logger.info(
+                        "Температура %.2f не сработала, повтор с %.2f",
+                        TEMPERATURE,
+                        TEMPERATURE_FALLBACK,
+                    )
                 if retry_stream:
                     tool_calls.clear()
                     head_parts.clear()
@@ -991,6 +1011,22 @@ async def stream_with_tools(
                 continue
             if not answer.strip() and fallback_answer.strip():
                 answer = fallback_answer
+            if (
+                not answer.strip()
+                and temperature_state[0] == TEMPERATURE
+                and TEMPERATURE_FALLBACK != TEMPERATURE
+            ):
+                temperature_state[0] = TEMPERATURE_FALLBACK
+                all_parts.clear()
+                content_parts.clear()
+                if on_reset is not None:
+                    on_reset()
+                logger.info(
+                    "Пустой ответ, повтор с температурой %.2f",
+                    TEMPERATURE_FALLBACK,
+                )
+                _report_progress(on_progress, rounds, calls_made)
+                continue
             if not head_flushed and head_parts:
                 head_flushed = True
                 await on_delta(strip_model_echo("".join(head_parts), model))
@@ -1524,11 +1560,11 @@ async def inline_answer(prompt: str, model: str) -> str:
         {"role": "user", "content": prompt},
     ]
 
-    async def _call():
+    async def _call(temperature):
         kwargs: dict[str, Any] = {
             "model": model,
             "messages": cast(Any, messages),
-            "temperature": 0.7,
+            "temperature": temperature,
             "max_tokens": INLINE_MAX_TOKENS,
             "stream": False,
         }
@@ -1538,7 +1574,15 @@ async def inline_answer(prompt: str, model: str) -> str:
             ai.chat.completions.create(**kwargs), timeout=REQUEST_TIMEOUT
         )
 
-    resp = await core.call_with_retry(_call)
+    async def _run():
+        try:
+            return await _call(TEMPERATURE)
+        except OpenAIError:
+            if TEMPERATURE_FALLBACK == TEMPERATURE:
+                raise
+            return await _call(TEMPERATURE_FALLBACK)
+
+    resp = await core.call_with_retry(_run)
     message = resp.choices[0].message
     raw_content = getattr(message, "content", None)
     if isinstance(raw_content, list):
