@@ -133,6 +133,7 @@ REFUSAL_RETRY_SUFFIX = _env_str(
 )
 REFUSAL_PREFILL = _env_str("REFUSAL_PREFILL", "")
 REFUSAL_HEAD_CHARS = max(64, _env_int("REFUSAL_HEAD_CHARS", 400))
+ANSWER_HEAD_CHARS = max(16, _env_int("ANSWER_HEAD_CHARS", 32))
 SYSTEM_PROMPT = _env_str(
     "SYSTEM_PROMPT",
     "Ты - DanyBOT, юзербот пользователя DanyaVoredom в Telegram. "
@@ -839,6 +840,8 @@ async def stream_with_tools(
     refusal_retry = 0
     fallback_answer = ""
     buffer_head = True
+    refusal_buffer = bool(jailbreak_on and REFUSAL_RETRY_LIMIT > 0)
+    head_limit = REFUSAL_HEAD_CHARS if refusal_buffer else ANSWER_HEAD_CHARS
     temperature_state = [TEMPERATURE]
     python_intent = _mentions_python(working)
     while True:
@@ -932,7 +935,7 @@ async def stream_with_tools(
                         else:
                             head_parts.append(delta.content)
                             head_len += len(delta.content)
-                            if head_len >= REFUSAL_HEAD_CHARS:
+                            if head_len >= head_limit:
                                 head_flushed = True
                                 await on_delta(
                                     strip_model_echo("".join(head_parts), model)
