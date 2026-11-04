@@ -2996,6 +2996,13 @@ async def _handler_impl(event: Any):
             live = cached
         else:
             live = [*cached, {"role": "user", "content": user_content}]
+    if is_private:
+        history_anchors = {raw_prompt}
+        role_stripped = strip_role_tag(raw_prompt)
+        if role_stripped:
+            history_anchors.add(role_stripped)
+    else:
+        history_anchors = {user_content}
     if image_url:
         caption = prompt or "Что на изображении?"
         vision_content: list[dict[str, Any]] = [
@@ -3020,7 +3027,7 @@ async def _handler_impl(event: Any):
         prefix = f"{model}:\n\n"
         self_edit_id = None
 
-    delivery: dict[str, bool] = {}
+    delivery: dict[str, Any] = {}
     tool_menu = TOOLS if sender_id in OWNER_IDS else tools_module.PUBLIC_TOOLS
     owner = sender_id in OWNER_IDS
     progress: dict[str, str] = {"reason": ""}
@@ -3068,6 +3075,20 @@ async def _handler_impl(event: Any):
                 ),
             )
         except asyncio.CancelledError:
+            partial = str(delivery.get("partial") or "").strip()
+            notice = str(delivery.get("notice") or "").strip()
+            if partial or notice:
+                content = (
+                    f"{partial}\n\n{notice}"
+                    if partial and notice
+                    else (partial or notice)
+                )
+                async with ctx_lock:
+                    saved = core.insert_interrupted_answer(
+                        chat_history, chat_id, limit, history_anchors, content
+                    )
+                if saved:
+                    HISTORY_SAVER.mark_dirty()
             TASKS.finish(
                 chat_id,
                 core.TASK_INTERRUPTED,

@@ -1333,6 +1333,28 @@ def history_for(chat_history, chat_id, limit) -> deque:
     return fresh
 
 
+def insert_interrupted_answer(chat_history, chat_id, limit, anchors, content):
+    if not content or not content.strip() or not anchors:
+        return False
+    hist = history_for(chat_history, chat_id, limit)
+    items = list(hist)
+    index = None
+    for position in range(len(items) - 1, -1, -1):
+        item = items[position]
+        if item.get("role") == "user" and item.get("content") in anchors:
+            index = position
+            break
+    if index is None:
+        if items and items[-1].get("role") == "assistant":
+            return False
+        hist.append({"role": "assistant", "content": content})
+        return True
+    if any(item.get("role") == "assistant" for item in items[index + 1 :]):
+        return False
+    hist.insert(index + 1, {"role": "assistant", "content": content})
+    return True
+
+
 HISTORY_CHAR_LIMIT = max(1000, _env_int("HISTORY_CHAR_LIMIT", 12000))
 
 
@@ -1994,6 +2016,9 @@ async def stream_answer(
                 text = notice
             else:
                 text = f"{text}\n\n{notice}"
+            if delivery is not None:
+                delivery["partial"] = partial
+                delivery["notice"] = notice
             if logger is not None:
                 if requested or reason:
                     logger.info(
