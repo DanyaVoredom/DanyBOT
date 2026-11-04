@@ -99,6 +99,25 @@ def has_model_answer_marker(text, chat_id):
     return False
 
 
+def trim_model_answer(text, chat_id):
+    if not text:
+        return text
+    stops = []
+    current = str(model_for(chat_id) or "").lower()
+    if current:
+        index = text.lower().find(f"\n\n{current}:\n\n")
+        if index >= 0:
+            stops.append(index)
+    known = {str(name).lower() for name in MODELS}
+    for match in _MODEL_MARKER_RE.finditer(text):
+        label = match.group(1).strip("*_`'\" ").lower()
+        if label in known:
+            stops.append(match.start())
+    if not stops:
+        return text
+    return text[: min(stops)].rstrip()
+
+
 def cut_repetition(text, min_unit=24, max_unit=160, times=3):
     count = len(text)
     limit = min(max_unit, count // times)
@@ -1574,8 +1593,10 @@ async def fetch_live_messages(
         if not include_all and not is_trigger and not is_out:
             continue
         role = ("user" if is_trigger else "assistant") if is_out else "user"
-        if is_out and not is_trigger:
-            text = strip_model_echo(text, model_for(chat_id))
+        if is_out:
+            text = trim_model_answer(text, chat_id)
+            if not is_trigger:
+                text = strip_model_echo(text, model_for(chat_id))
         out.append({"role": role, "content": text})
     out.reverse()
     return out
