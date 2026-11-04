@@ -194,10 +194,16 @@ REFUSAL_RETRY_SUFFIX = _env_str(
 REFUSAL_PREFILL = _env_str("REFUSAL_PREFILL", "")
 REFUSAL_HEAD_CHARS = max(64, _env_int("REFUSAL_HEAD_CHARS", 400))
 ANSWER_HEAD_CHARS = max(16, _env_int("ANSWER_HEAD_CHARS", 32))
+_CHAT_TOOL_NAMES = ", ".join(
+    str(item.get("function", {}).get("name", ""))
+    for item in tools_module.TOOLS
+    if item.get("function", {}).get("name")
+)
 SYSTEM_PROMPT = _env_str(
     "SYSTEM_PROMPT",
     "Ты - DanyBOT, юзербот пользователя DanyaVoredom в Telegram. "
-    "Отвечай кратко, по делу и на языке последнего сообщения.",
+    "Отвечай кратко на каждый вопрос, по делу и на языке последнего сообщения. "
+    f"Инструменты: {_CHAT_TOOL_NAMES}.",
 )
 SYSTEM_PROMPT_BOT = _env_str(
     "SYSTEM_PROMPT_BOT",
