@@ -470,9 +470,10 @@ def handle_commands(text) -> tuple[str, Any] | None:
     if alias is None or not rest:
         return None
 
-    parts = rest.split(maxsplit=1)
-    sub = parts[0]
-    arg = parts[1].strip() if len(parts) > 1 else ""
+    raw_rest = text.strip()[len(alias) :].strip()
+    raw_parts = raw_rest.split(maxsplit=1)
+    sub = raw_parts[0].lower()
+    arg = raw_parts[1].strip() if len(raw_parts) > 1 else ""
 
     cmd = _SUB_LOOKUP.get(sub)
     if cmd is None:
