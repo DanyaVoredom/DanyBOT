@@ -805,9 +805,12 @@ def _state_payload(state) -> str:
         "reasoning_shown": sorted(state.get("reasoning_shown", [])),
         "tools_shown": sorted(state.get("tools_shown", [])),
         "reasoning_off": sorted(state.get("reasoning_off", [])),
+        "reasoning_on": sorted(state.get("reasoning_on", [])),
         "reasoning_efforts": {
             str(k): v for k, v in state.get("reasoning_efforts", {}).items()
         },
+        "jailbreak_disabled": sorted(state.get("jailbreak_disabled", [])),
+        "jailbreak_on": sorted(state.get("jailbreak_on", [])),
     }
     if state.get("tasks"):
         data["tasks"] = state["tasks"]
@@ -1168,10 +1171,16 @@ async def safe_reply(event, text, attempts, recent_ids):
     return None
 
 
+_EDIT_BLOCK_UNTIL = 0.0
+
+
 async def edit_text(client, chat_id, msg_id, text, attempts, logger=None):
+    global _EDIT_BLOCK_UNTIL
     if not text or not text.strip():
         if logger is not None:
             logger.warning("edit_message пропущен: пустой текст")
+        return False
+    if time.monotonic() < _EDIT_BLOCK_UNTIL:
         return False
     last_error = ""
     for attempt in range(attempts):
@@ -1180,6 +1189,14 @@ async def edit_text(client, chat_id, msg_id, text, attempts, logger=None):
             return True
         except FloodWaitError as e:
             last_error = f"FloodWait {e.seconds}s"
+            if e.seconds > 5:
+                _EDIT_BLOCK_UNTIL = time.monotonic() + min(e.seconds, 300)
+                if logger is not None:
+                    logger.warning(
+                        "edit_message флуд-лимит: %ss, правки приостановлены",
+                        e.seconds,
+                    )
+                return False
             if logger is not None:
                 logger.warning(
                     "edit_message флуд-лимит: %ss, попытка %d/%d",

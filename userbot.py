@@ -156,7 +156,7 @@ SANITIZE_PROMPT = _env_str(
 
 TRIGGER_RE = core.TRIGGER_RE
 
-EDIT_INTERVAL = max(0.2, _env_float("EDIT_INTERVAL", 1.0))
+EDIT_INTERVAL = max(0.2, _env_float("EDIT_INTERVAL", 3.0))
 GROUP_HISTORY_LIMIT = max(2, _env_int("GROUP_HISTORY_LIMIT", 200))
 DM_HISTORY_LIMIT = max(2, _env_int("DM_HISTORY_LIMIT", 200))
 LIVE_HISTORY_LIMIT = max(2, _env_int("LIVE_HISTORY_LIMIT", 40))
@@ -1736,13 +1736,22 @@ async def refresh_models(force=False):
             result = await asyncio.wait_for(ai.models.list(), timeout=MODELS_TIMEOUT)
             ids = _model_ids(getattr(result, "data", None) or [])
         except (TimeoutError, OpenAIError, OSError, ValueError, TypeError, AttributeError) as exc:
-            logger.warning("Список моделей через SDK недоступен: %s", exc)
+            logger.warning(
+                "Список моделей через SDK недоступен: %s: %s",
+                type(exc).__name__,
+                exc,
+            )
         if not ids:
             try:
                 ids = _model_ids(await _fetch_models_http())
             except (httpx.HTTPError, OSError, ValueError, TypeError) as exc:
-                logger.warning("Список моделей через HTTP недоступен: %s", exc)
+                logger.warning(
+                    "Список моделей через HTTP недоступен: %s: %s",
+                    type(exc).__name__,
+                    exc,
+                )
         if not ids:
+            _models_refresh_at = time.monotonic()
             return
         if DANYAPI_MODEL not in ids:
             ids.insert(0, DANYAPI_MODEL)
@@ -2767,7 +2776,7 @@ async def _handler_impl(event: Any):
             return
 
     include_all = chat_id in messages_chats
-    if is_private and (include_all or triggered or is_self):
+    if is_private and (include_all or triggered):
         await core.append_message_context(
             STORE,
             chat_id,
@@ -2873,18 +2882,22 @@ async def _handler_impl(event: Any):
             chat_id, user_content, chat_history, GROUP_HISTORY_LIMIT, ctx_lock
         )
         HISTORY_SAVER.mark_dirty()
-        live = await fetch_live_messages(
-            chat_id, LIVE_HISTORY_LIMIT, exclude_id=msg_id, include_all=include_all
-        )
-        if live:
-            live = [*live, {"role": "user", "content": user_content}]
+        if include_all:
+            live = await fetch_live_messages(
+                chat_id, LIVE_HISTORY_LIMIT, exclude_id=msg_id, include_all=True
+            )
+            if live:
+                live = [*live, {"role": "user", "content": user_content}]
+            else:
+                async with ctx_lock:
+                    cached = list(chat_history.get(chat_id, []))
+                if cached and cached[-1].get("content") == user_content:
+                    live = cached
+                else:
+                    live = [*cached, {"role": "user", "content": user_content}]
         else:
             async with ctx_lock:
-                cached = list(chat_history.get(chat_id, []))
-            if cached and cached[-1].get("content") == user_content:
-                live = cached
-            else:
-                live = [*cached, {"role": "user", "content": user_content}]
+                live = list(chat_history.get(chat_id, []))
     else:
         async with ctx_lock:
             cached = list(chat_history.get(chat_id, []))
